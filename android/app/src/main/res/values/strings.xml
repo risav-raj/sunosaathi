@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">Suno Saathi</string>
+    <string name="app_tagline">Aap Boliye, Suno Saathi Sunega</string>
+
+    <!-- Notification Channels -->
+    <string name="notification_channel_complaints_name">शिकायत अपडेट</string>
+    <string name="notification_channel_complaints_description">अपनी शिकायतों की स्थिति के बारे में सूचनाएँ प्राप्त करें</string>
+
+    <string name="notification_channel_admin_name">एडमिन अलर्ट</string>
+    <string name="notification_channel_admin_description">नई शिकायतों और सिस्टम अलर्ट के बारे में सूचनाएँ</string>
+
+    <string name="notification_channel_general_name">सामान्य</string>
+    <string name="notification_channel_general_description">ऐप अपडेट और घोषणाएँ</string>
+
+    <!-- Permissions -->
+    <string name="permission_mic_rationale">आवाज़ से शिकायत दर्ज करने के लिए माइक्रोफ़ोन एक्सेस चाहिए</string>
+    <string name="permission_location_rationale">आपका स्थान पता लगाने के लिए GPS एक्सेस चाहिए</string>
+    <string name="permission_camera_rationale">फ़ोटो सबूत के लिए कैमरा एक्सेस चाहिए</string>
+    <string name="permission_storage_rationale">फ़ोटो सेव करने के लिए स्टोरेज एक्सेस चाहिए</string>
+    <string name="permission_notification_rationale">अपडेट प्राप्त करने के लिए सूचना अनुमति चाहिए</string>
+</resources>
