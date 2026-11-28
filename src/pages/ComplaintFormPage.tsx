@@ -25,6 +25,7 @@ import {
   clearComplaintDraft,
 } from '../services/complaintService';
 import { prepareComplaintPhoto, validateImageFile } from '../services/storageService';
+import { getAccurateDeviceLocation } from '../services/locationService';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Input, Textarea } from '../components/ui/Input';
@@ -139,47 +140,23 @@ export function ComplaintFormPage() {
   };
 
   const getCurrentLocation = async () => {
-    if (!navigator.geolocation) {
-      setError(t('geolocationNotSupported'));
-      return;
-    }
-
     setLocating(true);
     setError('');
     try {
-      const position = await new Promise<GeolocationPosition>((resolve, reject) => {
-        navigator.geolocation.getCurrentPosition(resolve, reject, {
-          enableHighAccuracy: true,
-          timeout: 10000,
-          maximumAge: 0,
-        });
-      });
-
-      const lat = position.coords.latitude;
-      const lng = position.coords.longitude;
+      const gps = await getAccurateDeviceLocation(currentLanguage, 5000);
+      if (!gps) {
+        setError(t('locationError'));
+        return;
+      }
 
       setFormData((prev) => ({
         ...prev,
-        latitude: lat,
-        longitude: lng,
-        locationText: prev.locationText.trim() || `GPS: ${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+        latitude: gps.latitude,
+        longitude: gps.longitude,
+        locationText: gps.locationText,
       }));
 
-      try {
-        const response = await fetch(
-          `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&accept-language=${currentLanguage === 'hi' ? 'hi' : 'en'}`
-        );
-        if (response.ok) {
-          const data = await response.json();
-          if (data.display_name) {
-            setFormData((prev) => ({ ...prev, locationText: data.display_name }));
-          }
-        }
-      } catch {
-        // Keep GPS coordinates fallback if reverse geocoding is offline
-      }
-
-      toast('Location detected', { variant: 'success' });
+      toast(`Location detected (±${Math.round(gps.accuracy)}m)`, { variant: 'success' });
     } catch {
       setError(t('locationError'));
     } finally {

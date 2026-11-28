@@ -261,11 +261,25 @@ export function ComplaintTrackingPage() {
 
             <div className="p-4 bg-gray-50 dark:bg-slate-800/70 rounded-xl flex items-start gap-3">
               <MapPin className="h-5 w-5 text-gray-400 shrink-0 mt-0.5" />
-              <div>
-                <p className="text-xs text-gray-500 dark:text-slate-400 mb-0.5">{t('location')}</p>
+              <div className="space-y-1">
+                <p className="text-xs text-gray-500 dark:text-slate-400">{t('location')}</p>
                 <p className="text-gray-900 dark:text-slate-100">
                   {fullComplaint ? fullComplaint.locationText : publicView?.locationSummary}
                 </p>
+                {fullComplaint?.latitude != null && fullComplaint?.longitude != null && (
+                  <p className="text-xs font-mono text-emerald-700 dark:text-emerald-400">
+                    GPS Coordinates: {fullComplaint.latitude.toFixed(6)}, {fullComplaint.longitude.toFixed(6)}
+                    {' · '}
+                    <a
+                      href={`https://www.google.com/maps?q=${fullComplaint.latitude},${fullComplaint.longitude}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline font-sans font-semibold"
+                    >
+                      View on Map
+                    </a>
+                  </p>
+                )}
               </div>
             </div>
 

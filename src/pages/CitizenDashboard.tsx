@@ -249,6 +249,11 @@ export function CitizenDashboard() {
                           <MapPin className="h-3 w-3 shrink-0" />
                           <span>{complaint.locationText}</span>
                         </p>
+                        {complaint.latitude != null && complaint.longitude != null && (
+                          <p className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400 mt-0.5">
+                            GPS: {complaint.latitude.toFixed(5)}, {complaint.longitude.toFixed(5)}
+                          </p>
+                        )}
                         <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300 mt-1">
                           Sent by:{' '}
                           <span className="font-semibold text-slate-800 dark:text-slate-100">

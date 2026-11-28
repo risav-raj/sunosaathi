@@ -474,6 +474,11 @@ export function OfficialDepartmentPage() {
                       <MapPin className="h-3.5 w-3.5" />
                       {complaint.locationText}
                     </span>
+                    {complaint.latitude != null && complaint.longitude != null && (
+                      <span className="font-mono text-emerald-700 dark:text-emerald-400">
+                        ({complaint.latitude.toFixed(5)}, {complaint.longitude.toFixed(5)})
+                      </span>
+                    )}
                     <span>Filed {formatDate(complaint.createdAt)}</span>
                   </div>
                 </div>

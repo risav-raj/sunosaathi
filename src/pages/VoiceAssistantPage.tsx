@@ -42,6 +42,7 @@ import {
   isNegative,
 } from '../voice/voiceConversationController';
 import { queryAiAssistant } from '../services/aiService';
+import { getAccurateDeviceLocation } from '../services/locationService';
 import { prepareComplaintPhoto, validateImageFile } from '../services/storageService';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -108,44 +109,24 @@ export function VoiceAssistantPage() {
     language: Language;
   } | null>(null);
   const [expressPromptText, setExpressPromptText] = useState<string | null>(null);
+  const [submittedGpsCoords, setSubmittedGpsCoords] = useState<{
+    latitude: number;
+    longitude: number;
+    accuracy?: number;
+  } | null>(null);
   const bgGpsRef = useRef<{
     latitude: number;
     longitude: number;
+    accuracy?: number;
     locationText: string;
   } | null>(null);
 
-  const captureBackgroundGps = useCallback(async (timeoutMs = 6000) => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      return null;
-    }
-    try {
-      const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
-        navigator.geolocation.getCurrentPosition(resolve, reject, {
-          enableHighAccuracy: true,
-          timeout: timeoutMs,
-          maximumAge: 120000,
-        });
-      });
-      const lat = pos.coords.latitude;
-      const lng = pos.coords.longitude;
-      let locationText = `GPS: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-      try {
-        const res = await fetch(
-          `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&accept-language=${currentLanguageRef.current === 'hi' ? 'hi' : 'en'}`
-        );
-        if (res.ok) {
-          const json = (await res.json()) as { display_name?: string };
-          if (json.display_name) locationText = json.display_name;
-        }
-      } catch {
-        // Keep coordinate string
-      }
-      const gpsData = { latitude: lat, longitude: lng, locationText };
+  const captureBackgroundGps = useCallback(async (timeoutMs = 5000) => {
+    const gpsData = await getAccurateDeviceLocation(currentLanguageRef.current, timeoutMs);
+    if (gpsData) {
       bgGpsRef.current = gpsData;
-      return gpsData;
-    } catch {
-      return null;
     }
+    return gpsData;
   }, []);
 
   useEffect(() => {
@@ -358,7 +339,8 @@ export function VoiceAssistantPage() {
       setIsSubmitting(true);
       setStorageNote('');
       try {
-        const gps = bgGpsRef.current || (await captureBackgroundGps(5000));
+        // Always grab a fresh high-accuracy GPS fix at submission time
+        const gps = (await captureBackgroundGps(4500)) || bgGpsRef.current;
         let photoUrl: string | null = null;
         if (photoFile) {
           try {
@@ -392,6 +374,9 @@ export function VoiceAssistantPage() {
         }
 
         const joinedIds = createdIds.join(', ');
+        setSubmittedGpsCoords(
+          gps ? { latitude: gps.latitude, longitude: gps.longitude, accuracy: gps.accuracy } : null
+        );
         setPendingExpressBatch(null);
         setExpressPromptText(null);
         setGeneratedId(createdIds[0]);
@@ -1236,6 +1221,14 @@ export function VoiceAssistantPage() {
                       </span>
                       <span>•</span>
                       <span className="truncate">{item.locationText}</span>
+                      {item.latitude != null && item.longitude != null && (
+                        <>
+                          <span>•</span>
+                          <span className="font-mono text-emerald-700 dark:text-emerald-400">
+                            GPS: {item.latitude.toFixed(5)}, {item.longitude.toFixed(5)}
+                          </span>
+                        </>
+                      )}
                     </p>
                   </div>
                   <Button
@@ -1619,6 +1612,12 @@ export function VoiceAssistantPage() {
           <div className="px-4 py-3 bg-primary-50 dark:bg-slate-800 border border-primary-200 dark:border-slate-700 rounded-xl font-mono text-2xl font-bold text-primary-700 dark:text-primary-300">
             {generatedId}
           </div>
+          {submittedGpsCoords && (
+            <div className="px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-200 font-mono">
+              Device GPS: {submittedGpsCoords.latitude.toFixed(6)}, {submittedGpsCoords.longitude.toFixed(6)}
+              {submittedGpsCoords.accuracy ? ` (±${Math.round(submittedGpsCoords.accuracy)}m)` : ''}
+            </div>
+          )}
           <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-left text-xs sm:text-sm text-emerald-950 dark:text-emerald-100 leading-relaxed">
             Thank you for helping. Knowing us, it will be fixed soon. The assistant will see the
             thing, the problem, and the assistant will solve it.
