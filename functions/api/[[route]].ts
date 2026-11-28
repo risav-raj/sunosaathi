@@ -1,0 +1,1091 @@
+interface D1PreparedStatement {
+  bind(...values: unknown[]): D1PreparedStatement;
+  first<T = Record<string, unknown>>(colName?: string): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
+  run(): Promise<{ success: boolean }>;
+}
+
+interface D1Database {
+  prepare(query: string): D1PreparedStatement;
+}
+
+export interface Env {
+  DB: D1Database;
+  DEMO_MODE?: string;
+  NVIDIA_API_KEY?: string;
+  NVIDIA_MODEL?: string;
+  GOOGLE_CLIENT_ID?: string;
+  ELEVENLABS_API_KEY?: string;
+  ELEVENLABS_VOICE_ID?: string;
+}
+
+interface UserRow {
+  id: string;
+  name: string;
+  email: string;
+  password_hash: string;
+  password_salt: string;
+  role: 'citizen' | 'admin';
+  preferred_language: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface ComplaintRow {
+  complaint_id: string;
+  user_id: string;
+  category: string;
+  description: string;
+  location_text: string;
+  latitude: number | null;
+  longitude: number | null;
+  photo_url: string | null;
+  preferred_language: string;
+  status: string;
+  rejection_reason: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface HistoryRow {
+  id: string;
+  complaint_id: string;
+  status: string;
+  note: string;
+  updated_by: string;
+  created_at: string;
+}
+
+const VALID_CATEGORIES = new Set(['road_damage', 'streetlight', 'water_supply', 'garbage']);
+const VALID_STATUSES = new Set(['submitted', 'under_review', 'in_progress', 'resolved', 'rejected']);
+const VALID_LANGUAGES = new Set(['en', 'hi', 'hinglish', 'bhojpuri', 'maithili']);
+const SESSION_COOKIE_NAME = 'sunosaathi_session';
+
+function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+      ...headers,
+    },
+  });
+}
+
+function toHex(buffer: ArrayBuffer): string {
+  return Array.from(new Uint8Array(buffer))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const encoded = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest('SHA-256', encoded);
+  return toHex(digest);
+}
+
+async function hashPassword(password: string, salt: string): Promise<string> {
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: new TextEncoder().encode(salt),
+      iterations: 100000,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    256
+  );
+  return toHex(bits);
+}
+
+function randomToken(bytes = 24): string {
+  const arr = new Uint8Array(bytes);
+  crypto.getRandomValues(arr);
+  return Array.from(arr)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function extractSessionToken(request: Request): string | null {
+  const authHeader = request.headers.get('Authorization');
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7).trim() || null;
+  }
+  const cookieHeader = request.headers.get('Cookie');
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(';')) {
+    const [k, ...rest] = part.trim().split('=');
+    if (k === SESSION_COOKIE_NAME) {
+      return decodeURIComponent(rest.join('='));
+    }
+  }
+  return null;
+}
+
+function buildSessionCookie(token: string, request: Request, maxAgeSeconds: number): string {
+  const isHttps = new URL(request.url).protocol === 'https:';
+  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${isHttps ? '; Secure' : ''}`;
+}
+
+async function getAuthenticatedUser(request: Request, env: Env): Promise<UserRow | null> {
+  const token = extractSessionToken(request);
+  if (!token) return null;
+
+  const tokenHash = await sha256Hex(token);
+  const row = await env.DB.prepare(
+    `SELECT u.* FROM sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = ? AND s.expires_at > ?`
+  )
+    .bind(tokenHash, new Date().toISOString())
+    .first<UserRow>();
+
+  return row || null;
+}
+
+function sanitizeUser(row: UserRow) {
+  return {
+    uid: row.id,
+    name: row.name,
+    email: row.email,
+    role: row.role,
+    preferredLanguage: row.preferred_language,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapComplaint(row: ComplaintRow) {
+  return {
+    complaintId: row.complaint_id,
+    userId: row.user_id,
+    category: row.category,
+    description: row.description,
+    locationText: row.location_text,
+    latitude: row.latitude,
+    longitude: row.longitude,
+    photoUrl: row.photo_url,
+    preferredLanguage: row.preferred_language,
+    status: row.status,
+    rejectionReason: row.rejection_reason,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function sanitizeLocationForPublic(locationText: string): string {
+  const trimmed = locationText.trim();
+  if (trimmed.length <= 60) return trimmed;
+  return `${trimmed.slice(0, 57)}...`;
+}
+
+async function createSession(env: Env, userId: string): Promise<string> {
+  const rawToken = randomToken(32);
+  const tokenHash = await sha256Hex(rawToken);
+  const now = new Date();
+  const expires = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+  await env.DB.prepare(
+    'INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)'
+  )
+    .bind(tokenHash, userId, expires.toISOString(), now.toISOString())
+    .run();
+  return rawToken;
+}
+
+async function generateUniqueComplaintId(env: Env): Promise<string> {
+  const year = new Date().getFullYear();
+  for (let i = 0; i < 6; i++) {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    const num = (arr[0] % 900000) + 100000;
+    const candidate = `SS-${year}-${num}`;
+    const existing = await env.DB.prepare(
+      'SELECT complaint_id FROM complaints WHERE complaint_id = ?'
+    )
+      .bind(candidate)
+      .first();
+    if (!existing) return candidate;
+  }
+  return `SS-${year}-${String(Date.now()).slice(-6)}`;
+}
+
+export async function onRequest(context: { request: Request; env: Env }): Promise<Response> {
+  const { request, env } = context;
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/^\/api/, '') || '/';
+  const method = request.method.toUpperCase();
+
+  try {
+    // Public health check (minimal operational status only)
+    if (path === '/health' && method === 'GET') {
+      await env.DB.prepare('SELECT 1 AS ok').first();
+      return json({
+        ok: true,
+        status: 'operational',
+        demoMode: env.DEMO_MODE === 'true',
+      });
+    }
+
+    // Resolve hidden admin entry (custom path or dedicated admin domain stored in Cloudflare D1)
+    if (path === '/portal/resolve-admin-entry' && method === 'POST') {
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const pathname = String(body?.pathname || '').trim().replace(/\/+$/, '') || '/';
+      const hostname = String(body?.hostname || '').trim().toLowerCase();
+
+      const { results } = await env.DB.prepare(
+        "SELECT setting_key, setting_value FROM portal_settings WHERE setting_key IN ('admin_login_path', 'admin_domain')"
+      ).all<{ setting_key: string; setting_value: string }>();
+
+      const settingsMap = new Map(results.map((r) => [r.setting_key, r.setting_value]));
+      const configuredPath =
+        (settingsMap.get('admin_login_path') || '/official-portal-access').trim().replace(/\/+$/, '') ||
+        '/official-portal-access';
+      const configuredDomain = (settingsMap.get('admin_domain') || '').trim().toLowerCase();
+
+      const isAdminDomain =
+        Boolean(hostname) &&
+        ((Boolean(configuredDomain) && hostname === configuredDomain) ||
+          hostname.startsWith('admin.'));
+      const isAdminLoginRoute = pathname === configuredPath;
+
+      return json({ isAdminDomain, isAdminLoginRoute });
+    }
+
+    // Public civic voice & complaint understanding assistant (internal engine details kept private)
+    if (path === '/ai/assist' && method === 'POST') {
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const message = String(body?.message || '').trim();
+      const step = String(body?.step || 'problem_description');
+      const requestedLang = String(body?.language || 'auto');
+
+      if (!message) {
+        return json({ error: 'Message text is required.' }, 400);
+      }
+      if (message.length > 1500) {
+        return json({ error: 'Message too long (max 1500 characters).' }, 400);
+      }
+
+      const apiKey = env.NVIDIA_API_KEY?.trim();
+      const model = env.NVIDIA_MODEL?.trim() || 'nvidia/nemotron-3-ultra-550b-a55b';
+
+      if (!apiKey) {
+        return json({ assisted: false });
+      }
+
+      try {
+        const systemPrompt = `You are Suno Saathi, an empathetic, formal Indian civic grievance assistant.
+Understand the citizen's issue even when spoken casually or regionally, and reply ONLY with valid JSON containing these exact keys:
+{
+  "detectedLanguage": "en" | "hi" | "hinglish" | "bhojpuri" | "maithili",
+  "category": "road_damage" | "streetlight" | "water_supply" | "garbage" | null,
+  "locationHint": string | null,
+  "reply": string
+}
+Rules:
+- Language guidance: requested="${requestedLang}". If requested="auto", predict the language naturally from the citizen's text. Otherwise reply in "${requestedLang}".
+- Step context: "${step}".
+  - If step is "problem_description" or "category_clarification" and category is detected, confirm the detected category politely and ask 1 clear follow-up question in the reply language.
+  - If step is "category_followup", acknowledge their details and ask for their street or landmark location.
+  - If step is "location", extract locationHint cleanly and ask if they want to attach an optional photo.
+- Keep "reply" concise (max 2 sentences), formal and helpful, and never mention internal technology or models.`;
+
+        const callNim = async (targetModel: string) =>
+          fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              model: targetModel,
+              messages: [
+                { role: 'system', content: systemPrompt },
+                { role: 'user', content: message },
+              ],
+              temperature: 0.2,
+              max_tokens: 600,
+            }),
+          });
+
+        let activeModel = model;
+        let nimResponse = await callNim(activeModel);
+        if (!nimResponse.ok && activeModel !== 'nvidia/nemotron-3.5-lightning-30b-a3b') {
+          activeModel = 'nvidia/nemotron-3.5-lightning-30b-a3b';
+          nimResponse = await callNim(activeModel);
+        }
+
+        if (!nimResponse.ok) {
+          return json({ assisted: false });
+        }
+
+        const nimJson = (await nimResponse.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const rawContent = (nimJson?.choices?.[0]?.message?.content || '')
+          .replace(/<think>[\s\S]*?<\/think>/gi, '')
+          .trim();
+        const jsonMatch = rawContent.match(/\{[\s\S]*\}/);
+        if (!jsonMatch) {
+          return json({ assisted: false });
+        }
+
+        const parsed = JSON.parse(jsonMatch[0]) as {
+          detectedLanguage?: string;
+          category?: string | null;
+          locationHint?: string | null;
+          reply?: string;
+        };
+
+        const detectedLanguage =
+          parsed.detectedLanguage && VALID_LANGUAGES.has(parsed.detectedLanguage)
+            ? parsed.detectedLanguage
+            : 'en';
+        const category =
+          parsed.category && VALID_CATEGORIES.has(parsed.category) ? parsed.category : null;
+
+        return json({
+          assisted: true,
+          detectedLanguage,
+          category,
+          locationHint: typeof parsed.locationHint === 'string' ? parsed.locationHint.trim() : null,
+          reply: typeof parsed.reply === 'string' ? parsed.reply.trim() : '',
+        });
+      } catch {
+        return json({ assisted: false });
+      }
+    }
+
+    // Auth: Public auth & voice capabilities config (zero secrets leaked)
+    if (path === '/auth/config' && method === 'GET') {
+      const row = await env.DB.prepare(
+        "SELECT setting_value FROM portal_settings WHERE setting_key = 'google_client_id'"
+      )
+        .first<{ setting_value: string }>()
+        .catch(() => null);
+
+      const googleClientId = (env.GOOGLE_CLIENT_ID || row?.setting_value || '').trim();
+      return json({
+        googleClientId,
+        elevenLabsEnabled: Boolean(env.ELEVENLABS_API_KEY && env.ELEVENLABS_API_KEY.trim()),
+      });
+    }
+
+    // Auth: Google OAuth ID Token Sign-In
+    if (path === '/auth/google' && method === 'POST') {
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const credential = String(body?.credential || '').trim();
+      if (!credential) {
+        return json({ error: 'Google credential token is required.' }, 400);
+      }
+
+      const settingRow = await env.DB.prepare(
+        "SELECT setting_value FROM portal_settings WHERE setting_key = 'google_client_id'"
+      )
+        .first<{ setting_value: string }>()
+        .catch(() => null);
+      const allowedClientId = (env.GOOGLE_CLIENT_ID || settingRow?.setting_value || '').trim();
+
+      if (!allowedClientId) {
+        return json({ error: 'Google Sign-In is not configured yet.' }, 503);
+      }
+
+      const verifyRes = await fetch(
+        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`
+      );
+      if (!verifyRes.ok) {
+        return json({ error: 'Invalid or expired Google credential.' }, 401);
+      }
+
+      const tokenInfo = (await verifyRes.json()) as {
+        aud?: string;
+        email?: string;
+        email_verified?: string | boolean;
+        name?: string;
+      };
+
+      const isVerified =
+        tokenInfo.email_verified === true || tokenInfo.email_verified === 'true';
+      if (tokenInfo.aud !== allowedClientId || !isVerified || !tokenInfo.email) {
+        return json({ error: 'Google token audience or email verification failed.' }, 401);
+      }
+
+      const email = tokenInfo.email.trim().toLowerCase();
+      const displayName = (tokenInfo.name || email.split('@')[0] || 'Citizen').trim();
+      let userRow = await env.DB.prepare('SELECT * FROM users WHERE email = ?')
+        .bind(email)
+        .first<UserRow>();
+
+      if (!userRow) {
+        const uid = `usr_${randomToken(12)}`;
+        const salt = randomToken(16);
+        const randomHash = await hashPassword(randomToken(24), salt);
+        const now = new Date().toISOString();
+        await env.DB.prepare(
+          `INSERT INTO users (id, name, email, password_hash, password_salt, role, preferred_language, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'citizen', 'en', ?, ?)`
+        )
+          .bind(uid, displayName, email, randomHash, salt, now, now)
+          .run();
+
+        userRow = await env.DB.prepare('SELECT * FROM users WHERE id = ?')
+          .bind(uid)
+          .first<UserRow>();
+      }
+
+      if (!userRow) {
+        return json({ error: 'Could not create Google account session.' }, 500);
+      }
+
+      const token = await createSession(env, userRow.id);
+      return json(
+        { user: sanitizeUser(userRow), token },
+        200,
+        { 'Set-Cookie': buildSessionCookie(token, request, 7 * 24 * 3600) }
+      );
+    }
+
+    // ElevenLabs Soft-Voice Text-to-Speech
+    if (path === '/voice/tts' && method === 'POST') {
+      const apiKey = env.ELEVENLABS_API_KEY?.trim();
+      if (!apiKey) {
+        return json({ fallback: true }, 503);
+      }
+
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const text = String(body?.text || '').trim();
+      if (!text) {
+        return json({ error: 'Text is required.' }, 400);
+      }
+
+      const voiceRow = await env.DB.prepare(
+        "SELECT setting_value FROM portal_settings WHERE setting_key = 'elevenlabs_voice_id'"
+      )
+        .first<{ setting_value: string }>()
+        .catch(() => null);
+      // EXAVITQu4vr4xnSDxMaL = ElevenLabs "Sarah" (soft, warm, natural voice)
+      const voiceId = (env.ELEVENLABS_VOICE_ID || voiceRow?.setting_value || 'EXAVITQu4vr4xnSDxMaL').trim();
+
+      const elResponse = await fetch(
+        `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
+        {
+          method: 'POST',
+          headers: {
+            'xi-api-key': apiKey,
+            'Content-Type': 'application/json',
+            Accept: 'audio/mpeg',
+          },
+          body: JSON.stringify({
+            text: text.slice(0, 1000),
+            model_id: 'eleven_multilingual_v2',
+            voice_settings: {
+              stability: 0.45,
+              similarity_boost: 0.78,
+              style: 0.2,
+              use_speaker_boost: true,
+            },
+          }),
+        }
+      );
+
+      if (!elResponse.ok) {
+        return json({ fallback: true }, 503);
+      }
+
+      return new Response(elResponse.body, {
+        status: 200,
+        headers: {
+          'Content-Type': 'audio/mpeg',
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
+
+    // ElevenLabs Speech-to-Text (Scribe v1)
+    if (path === '/voice/stt' && method === 'POST') {
+      const apiKey = env.ELEVENLABS_API_KEY?.trim();
+      if (!apiKey) {
+        return json({ fallback: true }, 503);
+      }
+
+      const incomingForm = await request.formData().catch(() => null);
+      const audioFile = incomingForm?.get('audio');
+      if (!audioFile || !(audioFile instanceof Blob)) {
+        return json({ error: 'Audio recording is required.' }, 400);
+      }
+
+      const outForm = new FormData();
+      outForm.append('file', audioFile, 'recording.webm');
+      outForm.append('model_id', 'scribe_v1');
+
+      const langCode = incomingForm?.get('language_code');
+      if (typeof langCode === 'string' && langCode.trim()) {
+        outForm.append('language_code', langCode.trim());
+      }
+
+      const elRes = await fetch('https://api.elevenlabs.io/v1/speech-to-text', {
+        method: 'POST',
+        headers: {
+          'xi-api-key': apiKey,
+        },
+        body: outForm,
+      });
+
+      if (!elRes.ok) {
+        return json({ fallback: true }, 503);
+      }
+
+      const elData = (await elRes.json()) as { text?: string; language_code?: string };
+      return json({
+        text: elData.text || '',
+        languageCode: elData.language_code || null,
+      });
+    }
+
+    // Auth: Register (strictly citizen role only)
+    if (path === '/auth/register' && method === 'POST') {
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const name = String(body?.name || '').trim();
+      const email = String(body?.email || '').trim().toLowerCase();
+      const password = String(body?.password || '');
+      const langRaw = String(body?.preferredLanguage || 'en');
+      const preferredLanguage = VALID_LANGUAGES.has(langRaw) ? langRaw : 'en';
+
+      if (name.length < 2) return json({ error: 'Name must be at least 2 characters.' }, 400);
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return json({ error: 'Please enter a valid email address.' }, 400);
+      }
+      if (password.length < 6) {
+        return json({ error: 'Password must be at least 6 characters.' }, 400);
+      }
+
+      const existing = await env.DB.prepare('SELECT id FROM users WHERE email = ?')
+        .bind(email)
+        .first();
+      if (existing) {
+        return json({ error: 'An account with this email already exists. Please login instead.' }, 409);
+      }
+
+      const uid = `usr_${randomToken(12)}`;
+      const salt = randomToken(16);
+      const passwordHash = await hashPassword(password, salt);
+      const now = new Date().toISOString();
+
+      await env.DB.prepare(
+        `INSERT INTO users (id, name, email, password_hash, password_salt, role, preferred_language, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'citizen', ?, ?, ?)`
+      )
+        .bind(uid, name, email, passwordHash, salt, preferredLanguage, now, now)
+        .run();
+
+      const token = await createSession(env, uid);
+      const userRow = await env.DB.prepare('SELECT * FROM users WHERE id = ?')
+        .bind(uid)
+        .first<UserRow>();
+
+      return json(
+        { user: userRow ? sanitizeUser(userRow) : null, token },
+        201,
+        { 'Set-Cookie': buildSessionCookie(token, request, 7 * 24 * 3600) }
+      );
+    }
+
+    // Auth: Login
+    if (path === '/auth/login' && method === 'POST') {
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const email = String(body?.email || '').trim().toLowerCase();
+      const password = String(body?.password || '');
+
+      if (!email || !password) {
+        return json({ error: 'Email and password are required.' }, 400);
+      }
+
+      const userRow = await env.DB.prepare('SELECT * FROM users WHERE email = ?')
+        .bind(email)
+        .first<UserRow>();
+      if (!userRow) {
+        return json({ error: 'Invalid email or password.' }, 401);
+      }
+
+      const candidateHash = await hashPassword(password, userRow.password_salt);
+      if (candidateHash !== userRow.password_hash) {
+        return json({ error: 'Invalid email or password.' }, 401);
+      }
+
+      const token = await createSession(env, userRow.id);
+      return json(
+        { user: sanitizeUser(userRow), token },
+        200,
+        { 'Set-Cookie': buildSessionCookie(token, request, 7 * 24 * 3600) }
+      );
+    }
+
+    // Auth: Demo quick login (enabled only when DEMO_MODE === 'true')
+    if (path === '/auth/demo' && method === 'POST') {
+      if (env.DEMO_MODE !== 'true') {
+        return json({ error: 'Demo quick login is disabled in production.' }, 403);
+      }
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const role = body?.role === 'admin' ? 'admin' : 'citizen';
+      const demoEmail =
+        role === 'admin' ? 'admin@demo.sunosaathi.app' : 'citizen@demo.sunosaathi.app';
+
+      const userRow = await env.DB.prepare('SELECT * FROM users WHERE email = ?')
+        .bind(demoEmail)
+        .first<UserRow>();
+      if (!userRow) {
+        return json({ error: 'Demo accounts are not seeded in local D1 yet.' }, 404);
+      }
+
+      const token = await createSession(env, userRow.id);
+      return json(
+        { user: sanitizeUser(userRow), token },
+        200,
+        { 'Set-Cookie': buildSessionCookie(token, request, 7 * 24 * 3600) }
+      );
+    }
+
+    // Auth: Me
+    if (path === '/auth/me' && method === 'GET') {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) return json({ user: null }, 200);
+      return json({ user: sanitizeUser(user) }, 200);
+    }
+
+    // Auth: Update profile (never allows changing role!)
+    if (path === '/auth/profile' && method === 'PATCH') {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) return json({ error: 'Authentication required.' }, 401);
+
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const name = body?.name ? String(body.name).trim() : user.name;
+      const langRaw = body?.preferredLanguage ? String(body.preferredLanguage) : user.preferred_language;
+      const preferredLanguage = VALID_LANGUAGES.has(langRaw) ? langRaw : user.preferred_language;
+      const now = new Date().toISOString();
+
+      await env.DB.prepare(
+        'UPDATE users SET name = ?, preferred_language = ?, updated_at = ? WHERE id = ?'
+      )
+        .bind(name || user.name, preferredLanguage, now, user.id)
+        .run();
+
+      const updated = await env.DB.prepare('SELECT * FROM users WHERE id = ?')
+        .bind(user.id)
+        .first<UserRow>();
+      return json({ user: updated ? sanitizeUser(updated) : null }, 200);
+    }
+
+    // Auth: Logout
+    if (path === '/auth/logout' && method === 'POST') {
+      const token = extractSessionToken(request);
+      if (token) {
+        const tokenHash = await sha256Hex(token);
+        await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(tokenHash).run();
+      }
+      return json({ ok: true }, 200, { 'Set-Cookie': buildSessionCookie('', request, 0) });
+    }
+
+    // Complaints: List citizen's own complaints
+    if (path === '/complaints' && method === 'GET') {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) return json({ error: 'Authentication required.' }, 401);
+
+      const { results } = await env.DB.prepare(
+        'SELECT * FROM complaints WHERE user_id = ? ORDER BY created_at DESC'
+      )
+        .bind(user.id)
+        .all<ComplaintRow>();
+
+      return json({ complaints: results.map(mapComplaint) }, 200);
+    }
+
+    // Complaints: Create new complaint
+    if (path === '/complaints' && method === 'POST') {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) return json({ error: 'Authentication required.' }, 401);
+
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const category = String(body?.category || '');
+      const description = String(body?.description || '').trim();
+      const locationText = String(body?.locationText || '').trim();
+      const langRaw = String(body?.preferredLanguage || 'en');
+      const preferredLanguage = VALID_LANGUAGES.has(langRaw) ? langRaw : 'en';
+      const latitude =
+        typeof body?.latitude === 'number' && Number.isFinite(body.latitude)
+          ? body.latitude
+          : null;
+      const longitude =
+        typeof body?.longitude === 'number' && Number.isFinite(body.longitude)
+          ? body.longitude
+          : null;
+      const photoUrlRaw = typeof body?.photoUrl === 'string' ? body.photoUrl : null;
+
+      if (!VALID_CATEGORIES.has(category)) {
+        return json({ error: 'Invalid complaint category.' }, 400);
+      }
+      if (!description || description.length > 2000) {
+        return json({ error: 'Description is required (max 2000 characters).' }, 400);
+      }
+      if (!locationText || locationText.length > 500) {
+        return json({ error: 'Location is required (max 500 characters).' }, 400);
+      }
+      if (photoUrlRaw) {
+        const isAllowedDataUrl =
+          /^data:image\/(jpeg|jpg|png|webp|heic);base64,/i.test(photoUrlRaw) &&
+          photoUrlRaw.length <= 2_000_000;
+        if (!isAllowedDataUrl) {
+          return json({ error: 'Invalid or oversized photo payload (max ~1.4MB encoded).' }, 400);
+        }
+      }
+
+      const complaintId = await generateUniqueComplaintId(env);
+      const now = new Date().toISOString();
+
+      await env.DB.prepare(
+        `INSERT INTO complaints
+         (complaint_id, user_id, category, description, location_text, latitude, longitude, photo_url, preferred_language, status, rejection_reason, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitted', NULL, ?, ?)`
+      )
+        .bind(
+          complaintId,
+          user.id,
+          category,
+          description,
+          locationText,
+          latitude,
+          longitude,
+          photoUrlRaw,
+          preferredLanguage,
+          now,
+          now
+        )
+        .run();
+
+      await env.DB.prepare(
+        `INSERT INTO status_history (id, complaint_id, status, note, updated_by, created_at)
+         VALUES (?, ?, 'submitted', 'Complaint submitted by citizen', ?, ?)`
+      )
+        .bind(`hist_${randomToken(8)}`, complaintId, user.id, now)
+        .run();
+
+      return json({ complaintId }, 201);
+    }
+
+    // Complaints: Track by ID (owner/admin gets full view, everyone else gets PII-free public view)
+    const trackMatch = path.match(/^\/complaints\/([^/]+)$/);
+    if (trackMatch && method === 'GET') {
+      const complaintId = decodeURIComponent(trackMatch[1]).trim().toUpperCase();
+      const row = await env.DB.prepare('SELECT * FROM complaints WHERE complaint_id = ?')
+        .bind(complaintId)
+        .first<ComplaintRow>();
+
+      if (!row) {
+        return json({ error: 'Complaint not found.' }, 404);
+      }
+
+      const user = await getAuthenticatedUser(request, env);
+      const { results: historyRows } = await env.DB.prepare(
+        'SELECT * FROM status_history WHERE complaint_id = ? ORDER BY created_at ASC'
+      )
+        .bind(complaintId)
+        .all<HistoryRow>();
+
+      const isOwnerOrAdmin = !!user && (user.id === row.user_id || user.role === 'admin');
+
+      if (isOwnerOrAdmin) {
+        return json(
+          {
+            kind: 'full',
+            complaint: mapComplaint(row),
+            history: historyRows.map((h) => ({
+              id: h.id,
+              complaintId: h.complaint_id,
+              status: h.status,
+              note: h.note,
+              updatedBy: h.updated_by,
+              createdAt: h.created_at,
+            })),
+          },
+          200
+        );
+      }
+
+      return json(
+        {
+          kind: 'public',
+          tracking: {
+            complaintId: row.complaint_id,
+            category: row.category,
+            locationSummary: sanitizeLocationForPublic(row.location_text),
+            status: row.status,
+            rejectionReason: row.rejection_reason,
+            createdAt: row.created_at,
+            updatedAt: row.updated_at,
+            history: historyRows.map((h) => ({
+              status: h.status,
+              note: h.note,
+              updatedAt: h.created_at,
+            })),
+            isPublicView: true,
+          },
+        },
+        200
+      );
+    }
+
+    // Admin: List all complaints
+    if (path === '/admin/complaints' && method === 'GET') {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) return json({ error: 'Authentication required.' }, 401);
+      if (user.role !== 'admin') return json({ error: 'Admin access required.' }, 403);
+
+      const status = url.searchParams.get('status');
+      const category = url.searchParams.get('category');
+
+      let query = 'SELECT * FROM complaints WHERE 1=1';
+      const bindings: unknown[] = [];
+
+      if (status && VALID_STATUSES.has(status)) {
+        query += ' AND status = ?';
+        bindings.push(status);
+      }
+      if (category && VALID_CATEGORIES.has(category)) {
+        query += ' AND category = ?';
+        bindings.push(category);
+      }
+      query += ' ORDER BY created_at DESC';
+
+      const stmt = env.DB.prepare(query);
+      const { results } =
+        bindings.length > 0
+          ? await stmt.bind(...bindings).all<ComplaintRow>()
+          : await stmt.all<ComplaintRow>();
+
+      return json({ complaints: results.map(mapComplaint) }, 200);
+    }
+
+    // Admin: Update complaint status + append audit history
+    const adminStatusMatch = path.match(/^\/admin\/complaints\/([^/]+)\/status$/);
+    if (adminStatusMatch && method === 'PATCH') {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) return json({ error: 'Authentication required.' }, 401);
+      if (user.role !== 'admin') return json({ error: 'Admin access required.' }, 403);
+
+      const complaintId = decodeURIComponent(adminStatusMatch[1]).trim().toUpperCase();
+      const existing = await env.DB.prepare('SELECT * FROM complaints WHERE complaint_id = ?')
+        .bind(complaintId)
+        .first<ComplaintRow>();
+      if (!existing) {
+        return json({ error: 'Complaint not found.' }, 404);
+      }
+
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const status = String(body?.status || '');
+      const note = String(body?.note || '').trim();
+      const rejectionReason =
+        typeof body?.rejectionReason === 'string' ? body.rejectionReason.trim() : null;
+
+      if (!VALID_STATUSES.has(status)) {
+        return json({ error: 'Invalid status value.' }, 400);
+      }
+      if (status === 'rejected' && !rejectionReason) {
+        return json({ error: 'A rejection reason is required when rejecting a complaint.' }, 400);
+      }
+
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        'UPDATE complaints SET status = ?, rejection_reason = ?, updated_at = ? WHERE complaint_id = ?'
+      )
+        .bind(status, status === 'rejected' ? rejectionReason : null, now, complaintId)
+        .run();
+
+      await env.DB.prepare(
+        `INSERT INTO status_history (id, complaint_id, status, note, updated_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          `hist_${randomToken(8)}`,
+          complaintId,
+          status,
+          note || `Status updated to ${status.replace('_', ' ')}`,
+          user.id,
+          now
+        )
+        .run();
+
+      return json({ ok: true, status, updatedAt: now }, 200);
+    }
+
+    // Admin / Officials: Edit full complaint record in Cloudflare D1 + append audit log
+    const adminEditMatch = path.match(/^\/admin\/complaints\/([^/]+)$/);
+    if (adminEditMatch && method === 'PATCH') {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) return json({ error: 'Authentication required.' }, 401);
+      if (user.role !== 'admin') return json({ error: 'Admin access required.' }, 403);
+
+      const complaintId = decodeURIComponent(adminEditMatch[1]).trim().toUpperCase();
+      const existing = await env.DB.prepare('SELECT * FROM complaints WHERE complaint_id = ?')
+        .bind(complaintId)
+        .first<ComplaintRow>();
+      if (!existing) {
+        return json({ error: 'Complaint not found.' }, 404);
+      }
+
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const category =
+        typeof body?.category === 'string' && VALID_CATEGORIES.has(body.category)
+          ? body.category
+          : existing.category;
+      const description =
+        typeof body?.description === 'string' && body.description.trim().length > 0
+          ? body.description.trim().slice(0, 2000)
+          : existing.description;
+      const locationText =
+        typeof body?.locationText === 'string' && body.locationText.trim().length > 0
+          ? body.locationText.trim().slice(0, 500)
+          : existing.location_text;
+      const status =
+        typeof body?.status === 'string' && VALID_STATUSES.has(body.status)
+          ? body.status
+          : existing.status;
+      const rejectionReason =
+        status === 'rejected'
+          ? String(body?.rejectionReason ?? existing.rejection_reason ?? '').trim()
+          : null;
+      const note = String(body?.note || '').trim();
+
+      if (status === 'rejected' && !rejectionReason) {
+        return json({ error: 'A rejection reason is required when status is rejected.' }, 400);
+      }
+
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `UPDATE complaints
+         SET category = ?, description = ?, location_text = ?, status = ?, rejection_reason = ?, updated_at = ?
+         WHERE complaint_id = ?`
+      )
+        .bind(category, description, locationText, status, rejectionReason, now, complaintId)
+        .run();
+
+      await env.DB.prepare(
+        `INSERT INTO status_history (id, complaint_id, status, note, updated_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          `hist_${randomToken(8)}`,
+          complaintId,
+          status,
+          note || `Official updated complaint record (${status.replace('_', ' ')})`,
+          user.id,
+          now
+        )
+        .run();
+
+      const updated = await env.DB.prepare('SELECT * FROM complaints WHERE complaint_id = ?')
+        .bind(complaintId)
+        .first<ComplaintRow>();
+
+      return json({ ok: true, complaint: updated ? mapComplaint(updated) : null }, 200);
+    }
+
+    // Admin Only: Portal domain, login URL configuration & system diagnostics
+    if (path === '/admin/settings' && method === 'GET') {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) return json({ error: 'Authentication required.' }, 401);
+      if (user.role !== 'admin') return json({ error: 'Admin access required.' }, 403);
+
+      const [{ results: settings }, usersCount, complaintsCount, historyCount] = await Promise.all([
+        env.DB.prepare('SELECT setting_key, setting_value, updated_at FROM portal_settings').all<{
+          setting_key: string;
+          setting_value: string;
+          updated_at: string;
+        }>(),
+        env.DB.prepare('SELECT COUNT(*) AS count FROM users').first<{ count: number }>(),
+        env.DB.prepare('SELECT COUNT(*) AS count FROM complaints').first<{ count: number }>(),
+        env.DB.prepare('SELECT COUNT(*) AS count FROM status_history').first<{ count: number }>(),
+      ]);
+
+      return json({
+        settings,
+        databaseConfirmed: true,
+        tables: {
+          users: Number(usersCount?.count ?? 0),
+          complaints: Number(complaintsCount?.count ?? 0),
+          statusHistory: Number(historyCount?.count ?? 0),
+        },
+      });
+    }
+
+    if (path === '/admin/settings' && method === 'PATCH') {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) return json({ error: 'Authentication required.' }, 401);
+      if (user.role !== 'admin') return json({ error: 'Admin access required.' }, 403);
+
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const now = new Date().toISOString();
+
+      if (typeof body?.adminLoginPath === 'string') {
+        let loginPath = body.adminLoginPath.trim();
+        if (!loginPath.startsWith('/')) loginPath = `/${loginPath}`;
+        loginPath = loginPath.replace(/\/+$/, '') || '/official-portal-access';
+        await env.DB.prepare(
+          `INSERT INTO portal_settings (setting_key, setting_value, updated_at)
+           VALUES ('admin_login_path', ?, ?)
+           ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at`
+        )
+          .bind(loginPath, now)
+          .run();
+      }
+
+      if (typeof body?.adminDomain === 'string') {
+        const domain = body.adminDomain.trim().toLowerCase();
+        await env.DB.prepare(
+          `INSERT INTO portal_settings (setting_key, setting_value, updated_at)
+           VALUES ('admin_domain', ?, ?)
+           ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at`
+        )
+          .bind(domain, now)
+          .run();
+      }
+
+      if (typeof body?.googleClientId === 'string') {
+        const gid = body.googleClientId.trim();
+        await env.DB.prepare(
+          `INSERT INTO portal_settings (setting_key, setting_value, updated_at)
+           VALUES ('google_client_id', ?, ?)
+           ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at`
+        )
+          .bind(gid, now)
+          .run();
+      }
+
+      if (typeof body?.elevenLabsVoiceId === 'string' && body.elevenLabsVoiceId.trim()) {
+        const vid = body.elevenLabsVoiceId.trim();
+        await env.DB.prepare(
+          `INSERT INTO portal_settings (setting_key, setting_value, updated_at)
+           VALUES ('elevenlabs_voice_id', ?, ?)
+           ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at`
+        )
+          .bind(vid, now)
+          .run();
+      }
+
+      const { results: settings } = await env.DB.prepare(
+        'SELECT setting_key, setting_value, updated_at FROM portal_settings'
+      ).all<{ setting_key: string; setting_value: string; updated_at: string }>();
+
+      return json({ ok: true, settings });
+    }
+
+    return json({ error: `Not found: ${method} ${path}` }, 404);
+  } catch (err) {
+    console.error('API Error:', err);
+    return json({ error: 'Internal server error.' }, 500);
+  }
+}

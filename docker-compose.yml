@@ -1,0 +1,22 @@
+services:
+  sunosaathi:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sunosaathi-cloudflare
+    ports:
+      - "3000:3000"
+    volumes:
+      - cloudflare-d1-state:/app/.wrangler/state
+    environment:
+      - DEMO_MODE=true
+      - VITE_DEMO_MODE=true
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/api/health >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+volumes:
+  cloudflare-d1-state:

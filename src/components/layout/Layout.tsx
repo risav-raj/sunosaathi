@@ -1,0 +1,146 @@
+import { Link, Outlet, useLocation } from 'react-router-dom';
+import { LayoutDashboard, Mic, FilePlus, Search, ShieldCheck, User } from 'lucide-react';
+import { clsx } from 'clsx';
+import { Header } from './Header';
+import { Footer } from './Footer';
+import { ToastProvider } from '../ui/Toast';
+import { useAuth } from '../../context/AuthContext';
+import { useLanguage } from '../../context/LanguageContext';
+
+export function Layout() {
+  return (
+    <ToastProvider>
+      <div className="flex min-h-screen flex-col bg-gray-50 dark:bg-slate-950 transition-colors">
+        <Header />
+        <main className="flex-1">
+          <Outlet />
+        </main>
+        <Footer />
+      </div>
+    </ToastProvider>
+  );
+}
+
+export function AuthLayout() {
+  return (
+    <ToastProvider>
+      <div className="flex min-h-screen flex-col bg-gradient-to-b from-primary-50/60 via-gray-50 to-white dark:from-slate-950 dark:via-slate-950 dark:to-slate-900 transition-colors">
+        <Header />
+        <main className="flex-1 flex items-center justify-center py-8 sm:py-12 px-4">
+          <div className="w-full max-w-5xl flex justify-center">
+            <Outlet />
+          </div>
+        </main>
+        <Footer />
+      </div>
+    </ToastProvider>
+  );
+}
+
+export function DashboardLayout() {
+  const { userProfile } = useAuth();
+  const { t } = useLanguage();
+  const location = useLocation();
+
+  const mobileNav = [
+    { path: '/dashboard', label: t('dashboard'), icon: LayoutDashboard, show: true },
+    { path: '/dashboard/voice', label: 'Voice', icon: Mic, show: true },
+    { path: '/dashboard/complaint/new', label: 'Form', icon: FilePlus, show: true },
+    { path: '/complaint/track', label: 'Track', icon: Search, show: true },
+    { path: '/admin', label: 'Admin', icon: ShieldCheck, show: userProfile?.role === 'admin' },
+  ];
+
+  return (
+    <ToastProvider>
+      <div className="flex min-h-screen flex-col bg-gray-50 dark:bg-slate-950 transition-colors">
+        <Header />
+        <div className="lg:hidden bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800 px-3 py-2 flex items-center gap-1.5 overflow-x-auto">
+          {mobileNav
+            .filter((item) => item.show)
+            .map((item) => {
+              const Icon = item.icon;
+              const active =
+                item.path === '/dashboard'
+                  ? location.pathname === '/dashboard'
+                  : location.pathname.startsWith(item.path);
+              return (
+                <Link
+                  key={item.path}
+                  to={item.path}
+                  className={clsx(
+                    'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors',
+                    active
+                      ? 'bg-primary-600 text-white'
+                      : 'bg-gray-100 dark:bg-slate-800 text-gray-700 dark:text-slate-300 hover:bg-gray-200 dark:hover:bg-slate-700'
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
+        </div>
+
+        <div className="flex-1 flex">
+          <aside className="hidden lg:block w-64 bg-white dark:bg-slate-900 border-r border-gray-200 dark:border-slate-800 shrink-0 transition-colors">
+            <DashboardSidebar />
+          </aside>
+          <main className="flex-1 p-4 sm:p-6 lg:p-8 min-w-0">
+            <Outlet />
+          </main>
+        </div>
+        <Footer />
+      </div>
+    </ToastProvider>
+  );
+}
+
+function DashboardSidebar() {
+  const { userProfile } = useAuth();
+  const { t } = useLanguage();
+  const location = useLocation();
+
+  const navItems = [
+    { path: '/dashboard', label: t('dashboard'), icon: LayoutDashboard, show: true },
+    { path: '/dashboard/voice', label: t('voiceAssistant'), icon: Mic, show: true },
+    { path: '/dashboard/complaint/new', label: t('newFormComplaint'), icon: FilePlus, show: true },
+    { path: '/complaint/track', label: t('trackComplaint'), icon: Search, show: true },
+    { path: '/dashboard/profile', label: t('profile'), icon: User, show: true },
+    {
+      path: '/admin',
+      label: t('adminDashboard'),
+      icon: ShieldCheck,
+      show: userProfile?.role === 'admin',
+    },
+  ];
+
+  return (
+    <nav className="p-4 space-y-1 sticky top-20" aria-label="Dashboard navigation">
+      {navItems
+        .filter((item) => item.show)
+        .map((item) => {
+          const Icon = item.icon;
+          const active =
+            item.path === '/dashboard'
+              ? location.pathname === '/dashboard'
+              : location.pathname.startsWith(item.path);
+
+          return (
+            <Link
+              key={item.path}
+              to={item.path}
+              className={clsx(
+                'flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors',
+                active
+                  ? 'bg-primary-50 dark:bg-primary-950/70 text-primary-700 dark:text-primary-300'
+                  : 'text-gray-600 dark:text-slate-300 hover:bg-gray-50 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-white'
+              )}
+            >
+              <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+              <span>{item.label}</span>
+            </Link>
+          );
+        })}
+    </nav>
+  );
+}

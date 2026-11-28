@@ -1,0 +1,11 @@
+node_modules
+dist
+dist-ssr
+.git
+.wrangler
+.env
+.env.*
+!.env.example
+*.log
+docs
+tests

@@ -1,0 +1,8 @@
+name = "sunosaathi"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-11-27"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "sunosaathi-db"
+database_id = "96eeb950-48b1-4c30-80fe-b23bda5c5dc6"
