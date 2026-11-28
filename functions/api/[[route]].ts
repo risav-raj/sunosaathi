@@ -1069,6 +1069,19 @@ Rules:
         return json({ error: 'Protected Super Admin accounts cannot be self-deleted.' }, 403);
       }
 
+      const { results: userComplaints } = await env.DB.prepare(
+        'SELECT complaint_id FROM complaints WHERE user_id = ?'
+      )
+        .bind(user.id)
+        .all<{ complaint_id: string }>();
+      for (const c of userComplaints) {
+        await env.DB.prepare('DELETE FROM notifications WHERE complaint_id = ?')
+          .bind(c.complaint_id)
+          .run();
+        await env.DB.prepare('DELETE FROM status_history WHERE complaint_id = ?')
+          .bind(c.complaint_id)
+          .run();
+      }
       await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id).run();
       await env.DB.prepare('DELETE FROM complaints WHERE user_id = ?').bind(user.id).run();
       await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id).run();
@@ -1576,7 +1589,7 @@ Rules:
       const { results } = await env.DB.prepare(
         'SELECT * FROM users ORDER BY created_at DESC'
       ).all<UserRow>();
-      return json({ users: results.map(sanitizeUser) });
+      return json({ users: results.map((u) => sanitizeUser(u, env)) });
     }
 
     if (path === '/admin/users' && method === 'POST') {
@@ -1696,7 +1709,21 @@ Rules:
       if (target && isSuperAdminUser(target, env)) {
         return json({ error: 'Protected Super Admin accounts cannot be deleted.' }, 403);
       }
+      const { results: targetComplaints } = await env.DB.prepare(
+        'SELECT complaint_id FROM complaints WHERE user_id = ?'
+      )
+        .bind(targetId)
+        .all<{ complaint_id: string }>();
+      for (const c of targetComplaints) {
+        await env.DB.prepare('DELETE FROM notifications WHERE complaint_id = ?')
+          .bind(c.complaint_id)
+          .run();
+        await env.DB.prepare('DELETE FROM status_history WHERE complaint_id = ?')
+          .bind(c.complaint_id)
+          .run();
+      }
       await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetId).run();
+      await env.DB.prepare('DELETE FROM complaints WHERE user_id = ?').bind(targetId).run();
       await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(targetId).run();
       if (target) {
         await writeSecurityAuditLog(env, admin, 'delete_user', target.email);
