@@ -114,6 +114,7 @@ export function VoiceAssistantPage() {
     longitude: number;
     accuracy?: number;
   } | null>(null);
+  const [uploadedGpsLabel, setUploadedGpsLabel] = useState<string | null>(null);
   const bgGpsRef = useRef<{
     latitude: number;
     longitude: number;
@@ -125,9 +126,34 @@ export function VoiceAssistantPage() {
     const gpsData = await getAccurateDeviceLocation(currentLanguageRef.current, timeoutMs);
     if (gpsData) {
       bgGpsRef.current = gpsData;
+      setUploadedGpsLabel(`${gpsData.latitude.toFixed(5)}, ${gpsData.longitude.toFixed(5)}`);
     }
     return gpsData;
   }, []);
+
+  const handleUploadGpsLocation = useCallback(async () => {
+    hasUserGestureRef.current = true;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      toast(t('geolocationNotSupported'), { variant: 'error' });
+      return;
+    }
+    setLocating(true);
+    try {
+      const gps = await captureBackgroundGps(6000);
+      if (!gps) {
+        toast('Could not get device GPS. Please allow Location permission and try again.', {
+          variant: 'warning',
+        });
+        return;
+      }
+      toast(
+        `GPS Location uploaded: ${gps.latitude.toFixed(5)}, ${gps.longitude.toFixed(5)}`,
+        { variant: 'success' }
+      );
+    } finally {
+      setLocating(false);
+    }
+  }, [captureBackgroundGps, t]);
 
   useEffect(() => {
     void captureBackgroundGps(6000);
@@ -912,6 +938,27 @@ export function VoiceAssistantPage() {
                 {transcript}
               </div>
             )}
+          </div>
+        )}
+
+        {/* Upload GPS Location Button (Available on all platforms & devices) */}
+        {step !== 'completed' && (
+          <div className="relative flex flex-col items-center gap-1.5">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              loading={locating}
+              disabled={isSubmitting}
+              onClick={() => void handleUploadGpsLocation()}
+              icon={<MapPin className="h-4 w-4" />}
+            >
+              {locating
+                ? t('gettingLocation')
+                : uploadedGpsLabel
+                  ? `Update GPS Location (${uploadedGpsLabel})`
+                  : 'Upload GPS Location'}
+            </Button>
           </div>
         )}
 

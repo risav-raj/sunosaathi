@@ -468,7 +468,7 @@ export function ComplaintFormPage() {
               loading={locating}
               icon={<MapPin className="h-4 w-4" />}
             >
-              {locating ? t('gettingLocation') : t('useCurrentLocation')}
+              {locating ? t('gettingLocation') : 'Upload GPS Location'}
             </Button>
             {formData.latitude != null && formData.longitude != null && (
               <p className="text-xs text-teal-700 dark:text-teal-400 text-center">
