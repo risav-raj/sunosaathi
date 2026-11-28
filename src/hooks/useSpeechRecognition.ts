@@ -29,12 +29,52 @@ export function useSpeechRecognition(onFinalTranscript?: (text: string) => void)
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
+  const vadTimerRef = useRef<number | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const latestInterimRef = useRef('');
+  const finalEmittedRef = useRef(false);
   const onFinalRef = useRef(onFinalTranscript);
   const isMountedRef = useRef(true);
 
   useEffect(() => {
     onFinalRef.current = onFinalTranscript;
   }, [onFinalTranscript]);
+
+  const cleanupVadAndStream = useCallback(() => {
+    if (vadTimerRef.current !== null) {
+      window.clearInterval(vadTimerRef.current);
+      vadTimerRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => undefined);
+      audioCtxRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+  }, []);
+
+  const stopMediaRecorderOnly = useCallback(
+    (discard: boolean) => {
+      if (vadTimerRef.current !== null) {
+        window.clearInterval(vadTimerRef.current);
+        vadTimerRef.current = null;
+      }
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        if (discard) {
+          recorderRef.current.ondataavailable = null;
+          recorderRef.current.onstop = null;
+        }
+        recorderRef.current.stop();
+      }
+      recorderRef.current = null;
+      if (discard) {
+        cleanupVadAndStream();
+      }
+    },
+    [cleanupVadAndStream]
+  );
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -50,27 +90,106 @@ export function useSpeechRecognition(onFinalTranscript?: (text: string) => void)
         abortRecognition(recognitionRef.current);
         recognitionRef.current = null;
       }
-      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-        recorderRef.current.stop();
-      }
-      streamRef.current?.getTracks().forEach((t) => t.stop());
+      stopMediaRecorderOnly(true);
     };
-  }, []);
+  }, [stopMediaRecorderOnly]);
 
-  const stopMediaRecorderOnly = useCallback((discard: boolean) => {
-    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-      if (discard) {
-        recorderRef.current.ondataavailable = null;
-        recorderRef.current.onstop = null;
+  const startElevenLabsRecorder = useCallback(
+    (language?: Language) => {
+      if (!canMediaRecord) {
+        setError('Microphone recording is not supported in this browser.');
+        return;
       }
-      recorderRef.current.stop();
-    }
-    recorderRef.current = null;
-    if (discard && streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-  }, []);
+      void (async () => {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          if (!isMountedRef.current) {
+            stream.getTracks().forEach((t) => t.stop());
+            return;
+          }
+          streamRef.current = stream;
+          chunksRef.current = [];
+          const recorder = new MediaRecorder(stream);
+          recorderRef.current = recorder;
+
+          recorder.ondataavailable = (ev) => {
+            if (ev.data.size > 0) chunksRef.current.push(ev.data);
+          };
+
+          recorder.onstop = () => {
+            const recordedBlob = new Blob(chunksRef.current, {
+              type: recorder.mimeType || 'audio/webm',
+            });
+            cleanupVadAndStream();
+            if (!isMountedRef.current) return;
+            setIsListening(false);
+            if (recordedBlob.size === 0) return;
+            setTranscript('Transcribing speech...');
+            // Leave languageCode undefined when auto-detecting so ElevenLabs Scribe transcribes any language
+            const langHint =
+              language === 'hi' ? 'hin' : language === 'en' ? undefined : undefined;
+            void transcribeWithElevenLabs(recordedBlob, langHint).then((res) => {
+              if (!isMountedRef.current) return;
+              setTranscript('');
+              if (res?.text) {
+                setFinalTranscript(res.text);
+                onFinalRef.current?.(res.text);
+              } else {
+                setError('Could not hear clearly. Please tap the mic and speak again.');
+              }
+            });
+          };
+
+          recorder.start();
+          setIsListening(true);
+
+          // Automatic silence detection (stops 1.8s after speech ends, or max 15s)
+          try {
+            const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+            if (AudioCtx) {
+              const ctx = new AudioCtx();
+              audioCtxRef.current = ctx;
+              const source = ctx.createMediaStreamSource(stream);
+              const analyser = ctx.createAnalyser();
+              analyser.fftSize = 512;
+              source.connect(analyser);
+              const data = new Uint8Array(analyser.frequencyBinCount);
+              let heardSpeech = false;
+              let silentMs = 0;
+              const startedAt = Date.now();
+
+              vadTimerRef.current = window.setInterval(() => {
+                if (!recorderRef.current || recorderRef.current.state !== 'recording') return;
+                analyser.getByteTimeDomainData(data);
+                let maxDev = 0;
+                for (let i = 0; i < data.length; i++) {
+                  const dev = Math.abs(data[i] - 128);
+                  if (dev > maxDev) maxDev = dev;
+                }
+                if (maxDev > 8) {
+                  heardSpeech = true;
+                  silentMs = 0;
+                } else if (heardSpeech) {
+                  silentMs += 150;
+                }
+                if ((heardSpeech && silentMs >= 1800) || Date.now() - startedAt >= 15000) {
+                  if (recorderRef.current.state === 'recording') {
+                    recorderRef.current.stop();
+                  }
+                }
+              }, 150);
+            }
+          } catch {
+            // Manual stop remains available if AudioContext is unavailable
+          }
+        } catch {
+          setError('Microphone access was blocked. Please allow mic permission.');
+          setIsListening(false);
+        }
+      })();
+    },
+    [canMediaRecord, cleanupVadAndStream]
+  );
 
   const startListening = useCallback(
     (language: Language) => {
@@ -87,94 +206,85 @@ export function useSpeechRecognition(onFinalTranscript?: (text: string) => void)
 
       setTranscript('');
       setError(null);
+      latestInterimRef.current = '';
+      finalEmittedRef.current = false;
 
-      // Prefer ElevenLabs MediaRecorder STT when configured & mic capture is available
-      if (elevenLabsSttReady && canMediaRecord) {
-        void (async () => {
-          try {
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            if (!isMountedRef.current) {
-              stream.getTracks().forEach((t) => t.stop());
+      // Prefer Browser Web Speech API for real-time interim transcripts & automatic end-of-speech
+      if (nativeSupported) {
+        const recognition = createRecognition({
+          lang: language,
+          continuous: false,
+          interimResults: true,
+          onResult: (result: STTResult) => {
+            if (!isMountedRef.current) return;
+            if (result.isFinal) {
+              finalEmittedRef.current = true;
+              latestInterimRef.current = '';
+              setFinalTranscript(result.transcript);
+              setTranscript('');
+              onFinalRef.current?.(result.transcript);
+            } else {
+              latestInterimRef.current = result.transcript;
+              setTranscript(result.transcript);
+            }
+            setError(null);
+          },
+          onError: (err) => {
+            if (!isMountedRef.current) return;
+            // Fallback to ElevenLabs multilingual Scribe if Web Speech API is blocked or fails on network/language
+            if (
+              elevenLabsSttReady &&
+              canMediaRecord &&
+              (err.error === 'network' ||
+                err.error === 'language-not-supported' ||
+                err.error === 'service-not-allowed')
+            ) {
+              recognitionRef.current = null;
+              startElevenLabsRecorder(language);
               return;
             }
-            streamRef.current = stream;
-            chunksRef.current = [];
-            const recorder = new MediaRecorder(stream);
-            recorderRef.current = recorder;
-
-            recorder.ondataavailable = (ev) => {
-              if (ev.data.size > 0) chunksRef.current.push(ev.data);
-            };
-            recorder.onstop = () => {
-              const recordedBlob = new Blob(chunksRef.current, {
-                type: recorder.mimeType || 'audio/webm',
-              });
-              stream.getTracks().forEach((t) => t.stop());
-              streamRef.current = null;
-              if (!isMountedRef.current) return;
-              setIsListening(false);
-              if (recordedBlob.size === 0) return;
-              setTranscript('Transcribing audio...');
-              const langHint = language === 'hi' ? 'hin' : language === 'en' ? 'eng' : undefined;
-              void transcribeWithElevenLabs(recordedBlob, langHint).then((res) => {
-                if (!isMountedRef.current) return;
-                setTranscript('');
-                if (res?.text) {
-                  setFinalTranscript(res.text);
-                  onFinalRef.current?.(res.text);
-                } else {
-                  setError('Could not hear clearly. Please speak again or type.');
-                }
-              });
-            };
-            recorder.start();
-            setIsListening(true);
-          } catch {
-            setError('Microphone access was blocked.');
+            setError(err.message);
             setIsListening(false);
-          }
-        })();
+          },
+          onStart: () => {
+            if (!isMountedRef.current) return;
+            setIsListening(true);
+            setError(null);
+          },
+          onEnd: () => {
+            if (!isMountedRef.current) return;
+            setIsListening(false);
+            if (!finalEmittedRef.current && latestInterimRef.current.trim()) {
+              const fallbackText = latestInterimRef.current.trim();
+              latestInterimRef.current = '';
+              finalEmittedRef.current = true;
+              setFinalTranscript(fallbackText);
+              setTranscript('');
+              onFinalRef.current?.(fallbackText);
+            }
+          },
+        });
+
+        if (recognition) {
+          recognitionRef.current = recognition;
+          startRecognition(recognition);
+        }
         return;
       }
 
-      // Fallback: Browser Web Speech API
-      const recognition = createRecognition({
-        lang: language,
-        continuous: false,
-        interimResults: true,
-        onResult: (result: STTResult) => {
-          if (!isMountedRef.current) return;
-          if (result.isFinal) {
-            setFinalTranscript(result.transcript);
-            setTranscript('');
-            onFinalRef.current?.(result.transcript);
-          } else {
-            setTranscript(result.transcript);
-          }
-          setError(null);
-        },
-        onError: (err) => {
-          if (!isMountedRef.current) return;
-          setError(err.message);
-          setIsListening(false);
-        },
-        onStart: () => {
-          if (!isMountedRef.current) return;
-          setIsListening(true);
-          setError(null);
-        },
-        onEnd: () => {
-          if (!isMountedRef.current) return;
-          setIsListening(false);
-        },
-      });
-
-      if (recognition) {
-        recognitionRef.current = recognition;
-        startRecognition(recognition);
+      // Fallback for browsers without Web Speech API (Firefox, etc.)
+      if (elevenLabsSttReady && canMediaRecord) {
+        startElevenLabsRecorder(language);
       }
     },
-    [supported, elevenLabsSttReady, canMediaRecord, stopMediaRecorderOnly]
+    [
+      supported,
+      nativeSupported,
+      elevenLabsSttReady,
+      canMediaRecord,
+      stopMediaRecorderOnly,
+      startElevenLabsRecorder,
+    ]
   );
 
   const stopListening = useCallback(() => {
@@ -195,6 +305,7 @@ export function useSpeechRecognition(onFinalTranscript?: (text: string) => void)
       abortRecognition(recognitionRef.current);
       recognitionRef.current = null;
     }
+    latestInterimRef.current = '';
     setIsListening(false);
     setTranscript('');
   }, [stopMediaRecorderOnly]);
@@ -202,6 +313,7 @@ export function useSpeechRecognition(onFinalTranscript?: (text: string) => void)
   const clearTranscript = useCallback(() => {
     setTranscript('');
     setFinalTranscript('');
+    latestInterimRef.current = '';
     setError(null);
   }, []);
 

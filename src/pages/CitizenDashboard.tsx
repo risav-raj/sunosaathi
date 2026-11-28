@@ -249,6 +249,13 @@ export function CitizenDashboard() {
                           <MapPin className="h-3 w-3 shrink-0" />
                           <span>{complaint.locationText}</span>
                         </p>
+                        <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300 mt-1">
+                          Sent by:{' '}
+                          <span className="font-semibold text-slate-800 dark:text-slate-100">
+                            {complaint.submittedByName || userProfile?.name || user?.email || 'Citizen'}
+                          </span>
+                          {complaint.submittedByEmail ? ` (${complaint.submittedByEmail})` : ''}
+                        </p>
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">

@@ -238,12 +238,25 @@ export function ComplaintTrackingPage() {
             </div>
 
             {fullComplaint && (
-              <div className="p-4 bg-gray-50 dark:bg-slate-800/70 rounded-xl">
-                <p className="text-xs text-gray-500 dark:text-slate-400 mb-1">{t('description')}</p>
-                <p className="text-gray-900 dark:text-slate-100 whitespace-pre-wrap">
-                  {fullComplaint.description}
-                </p>
-              </div>
+              <>
+                <div className="p-4 bg-gray-50 dark:bg-slate-800/70 rounded-xl">
+                  <p className="text-xs text-gray-500 dark:text-slate-400 mb-1">Sent By User</p>
+                  <p className="font-semibold text-gray-900 dark:text-slate-100">
+                    {fullComplaint.submittedByName || 'Registered Citizen'}
+                    {fullComplaint.submittedByEmail && (
+                      <span className="ml-1.5 font-normal text-sm text-gray-500 dark:text-slate-400">
+                        ({fullComplaint.submittedByEmail})
+                      </span>
+                    )}
+                  </p>
+                </div>
+                <div className="p-4 bg-gray-50 dark:bg-slate-800/70 rounded-xl">
+                  <p className="text-xs text-gray-500 dark:text-slate-400 mb-1">{t('description')}</p>
+                  <p className="text-gray-900 dark:text-slate-100 whitespace-pre-wrap">
+                    {fullComplaint.description}
+                  </p>
+                </div>
+              </>
             )}
 
             <div className="p-4 bg-gray-50 dark:bg-slate-800/70 rounded-xl flex items-start gap-3">

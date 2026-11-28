@@ -97,21 +97,45 @@ const CANCEL_PROMPTS: Record<Language, string> = {
 
 const CATEGORY_KEYWORDS: Record<ComplaintCategory, string[]> = {
   road_damage: [
-    'सड़क', 'गड्ढा', 'गड्ढे', 'टूटी सड़क', 'टूटी हुई', 'गढ़वा', 'पैघ गड्ढा', 'खराब सड़क',
-    'sadak', 'gaddhe', 'gaddha', 'tooti', 'kharab road', 'road damage', 'pothole', 'potholes', 'road broken', 'repair road', 'road',
+    'सड़क', 'गड्ढा', 'गड्ढे', 'टूटी सड़क', 'टूटी हुई', 'गढ़वा', 'पैघ गड्ढा', 'खराब सड़क', 'रास्ता',
+    'sadak', 'gaddhe', 'gaddha', 'tooti', 'kharab road', 'road damage', 'pothole', 'potholes', 'pot hole', 'road broken', 'broken road', 'damaged road', 'repair road', 'road', 'highway', 'footpath', 'pavement', 'rasta',
   ],
   streetlight: [
-    'लाइट', 'स्ट्रीट लाइट', 'स्ट्रीट', 'बत्ती', 'अंधेरा', 'अँधेरा', 'खंभा', 'झिलमिला', 'बल्ब',
-    'light', 'streetlight', 'street light', 'batti', 'andhera', 'jhilmila', 'lamp', 'dark', 'flicker', 'bulb',
+    'लाइट', 'स्ट्रीट लाइट', 'स्ट्रीट', 'बत्ती', 'अंधेरा', 'अँधेरा', 'खंभा', 'झिलमिला', 'बल्ब', 'बिजली',
+    'light', 'streetlight', 'street light', 'batti', 'andhera', 'jhilmila', 'lamp', 'dark', 'darkness', 'flicker', 'bulb', 'electricity', 'power', 'pole', 'bijli', 'no light',
   ],
   water_supply: [
-    'पानी', 'पाणी', 'सप्लाई', 'गंदा पानी', 'प्रेशर', 'लीक', 'पाइप', 'नल', 'टंकी',
-    'pani', 'paani', 'water', 'supply', 'ganda pani', 'pressure', 'leak', 'leakage', 'tap', 'pipe', 'tanki',
+    'पानी', 'पाणी', 'सप्लाई', 'गंदा पानी', 'प्रेशर', 'लीक', 'पाइप', 'नल', 'टंकी', 'पेयजल',
+    'pani', 'paani', 'water', 'supply', 'ganda pani', 'pressure', 'leak', 'leakage', 'tap', 'pipe', 'pipeline', 'tanki', 'drinking water', 'no water',
   ],
   garbage: [
-    'कचरा', 'गंदगी', 'सफाई', 'नाली', 'कूड़ा', 'डस्टबिन', 'बदबू', 'मच्छर',
-    'kachra', 'gandagi', 'safai', 'naali', 'nali', 'kuda', 'garbage', 'trash', 'waste', 'drain', 'sanitation', 'dustbin',
+    'कचरा', 'गंदगी', 'सफाई', 'नाली', 'कूड़ा', 'डस्टबिन', 'बदबू', 'मच्छर', 'सीवर',
+    'kachra', 'gandagi', 'safai', 'naali', 'nali', 'nala', 'kuda', 'garbage', 'trash', 'waste', 'rubbish', 'drain', 'drainage', 'sewer', 'sewage', 'gutter', 'sanitation', 'dustbin', 'dirty', 'sweeping', 'cleaning',
   ],
+};
+
+function isComplaintIntent(input: string): boolean {
+  const n = input.toLowerCase().trim();
+  return [
+    'complain',
+    'complaint',
+    'register',
+    'lodge',
+    'report',
+    'shikayat',
+    'समस्या',
+    'शिकायत',
+    'problem',
+    'issue',
+  ].some((kw) => n.includes(kw));
+}
+
+const COMPLAINT_INTENT_PROMPTS: Record<Language, string> = {
+  hi: 'जी बिल्कुल, मैं आपकी शिकायत दर्ज करने के लिए तैयार हूँ। कृपया बताएं कि समस्या किस श्रेणी की है: सड़क खराबी, स्ट्रीट लाइट, पानी की समस्या, या कचरा/सफाई?',
+  en: 'I understand you want to register a complaint. Please tell me what issue you are facing: road damage, streetlight, water supply, or garbage/sanitation?',
+  hinglish: 'Ji bilkul, main aapki complaint register karne ke liye ready hoon. Kripya batayein samasya kis category ki hai: road damage, streetlight, pani ki samasya, ya kachra/safai?',
+  bhojpuri: 'जी बिल्कुल, हम रउरा शिकायत दर्ज करे खातिर तैयार बानी। कृपया बताईं कि समस्या कवन श्रेणी के बा: सड़क खराबी, स्ट्रीट लाइट, पानी, या कचरा/सफाई?',
+  maithili: 'जी बिल्कुल, हम अहांक शिकायत दर्ज करबाक लेल तैयार छी। कृपया बतबौं कि समस्या कोन श्रेणी के अछि: सड़क खराबी, स्ट्रीट लाइट, पानी, या कचरा/सफाई?',
 };
 
 export function detectCategoryFromText(input: string): ComplaintCategory | undefined {
@@ -302,7 +326,11 @@ export class VoiceConversationController {
           this.emit(prompt);
         } else {
           this.step = 'category_clarification';
-          const prompt = aiOverride?.reply || CATEGORY_CLARIFY_PROMPTS[lang];
+          const prompt =
+            aiOverride?.reply ||
+            (isComplaintIntent(input)
+              ? COMPLAINT_INTENT_PROMPTS[lang]
+              : CATEGORY_CLARIFY_PROMPTS[lang]);
           this.pushAssistant(prompt);
           this.emit(prompt);
         }

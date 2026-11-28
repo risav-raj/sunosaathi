@@ -53,6 +53,8 @@ interface ComplaintRow {
   purge_after: string | null;
   created_at: string;
   updated_at: string;
+  submitted_by_name?: string | null;
+  submitted_by_email?: string | null;
 }
 
 interface NotificationRow {
@@ -298,6 +300,8 @@ function mapComplaint(row: ComplaintRow) {
   return {
     complaintId: row.complaint_id,
     userId: row.user_id,
+    submittedByName: row.submitted_by_name || null,
+    submittedByEmail: row.submitted_by_email || null,
     category: row.category,
     description: row.description,
     locationText: row.location_text,
@@ -1063,7 +1067,11 @@ Rules:
       if (!user) return json({ error: 'Authentication required.' }, 401);
 
       const { results } = await env.DB.prepare(
-        'SELECT * FROM complaints WHERE user_id = ? ORDER BY created_at DESC'
+        `SELECT c.*, u.name AS submitted_by_name, u.email AS submitted_by_email
+         FROM complaints c
+         LEFT JOIN users u ON u.id = c.user_id
+         WHERE c.user_id = ?
+         ORDER BY c.created_at DESC`
       )
         .bind(user.id)
         .all<ComplaintRow>();
@@ -1165,7 +1173,12 @@ Rules:
     if (trackMatch && method === 'GET') {
       await purgeExpiredResolvedComplaints(env);
       const complaintId = decodeURIComponent(trackMatch[1]).trim().toUpperCase();
-      const row = await env.DB.prepare('SELECT * FROM complaints WHERE complaint_id = ?')
+      const row = await env.DB.prepare(
+        `SELECT c.*, u.name AS submitted_by_name, u.email AS submitted_by_email
+         FROM complaints c
+         LEFT JOIN users u ON u.id = c.user_id
+         WHERE c.complaint_id = ?`
+      )
         .bind(complaintId)
         .first<ComplaintRow>();
 
@@ -1241,11 +1254,20 @@ Rules:
 
       const { results } = deptCategory
         ? await env.DB.prepare(
-            'SELECT * FROM complaints WHERE category = ? ORDER BY created_at DESC'
+            `SELECT c.*, u.name AS submitted_by_name, u.email AS submitted_by_email
+             FROM complaints c
+             LEFT JOIN users u ON u.id = c.user_id
+             WHERE c.category = ?
+             ORDER BY c.created_at DESC`
           )
             .bind(deptCategory)
             .all<ComplaintRow>()
-        : await env.DB.prepare('SELECT * FROM complaints ORDER BY created_at DESC').all<ComplaintRow>();
+        : await env.DB.prepare(
+            `SELECT c.*, u.name AS submitted_by_name, u.email AS submitted_by_email
+             FROM complaints c
+             LEFT JOIN users u ON u.id = c.user_id
+             ORDER BY c.created_at DESC`
+          ).all<ComplaintRow>();
 
       return json({
         department: user.department || 'all',
@@ -1408,18 +1430,19 @@ Rules:
       const status = url.searchParams.get('status');
       const category = url.searchParams.get('category');
 
-      let query = 'SELECT * FROM complaints WHERE 1=1';
+      let query =
+        'SELECT c.*, u.name AS submitted_by_name, u.email AS submitted_by_email FROM complaints c LEFT JOIN users u ON u.id = c.user_id WHERE 1=1';
       const bindings: unknown[] = [];
 
       if (status && VALID_STATUSES.has(status)) {
-        query += ' AND status = ?';
+        query += ' AND c.status = ?';
         bindings.push(status);
       }
       if (category && VALID_CATEGORIES.has(category)) {
-        query += ' AND category = ?';
+        query += ' AND c.category = ?';
         bindings.push(category);
       }
-      query += ' ORDER BY created_at DESC';
+      query += ' ORDER BY c.created_at DESC';
 
       const stmt = env.DB.prepare(query);
       const { results } =

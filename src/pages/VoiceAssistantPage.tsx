@@ -17,6 +17,8 @@ import {
   Camera,
   AlertCircle,
   EyeOff,
+  FileText,
+  User,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useLanguage } from '../context/LanguageContext';
@@ -31,17 +33,20 @@ import {
 import {
   createComplaint,
   getCategories,
+  getComplaintsByUser,
   saveComplaintDraft,
 } from '../services/complaintService';
 import { queryAiAssistant } from '../services/aiService';
 import { prepareComplaintPhoto, validateImageFile } from '../services/storageService';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
+import { Badge, StatusBadge } from '../components/ui/Badge';
 import { Input } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
 import { ThemeToggleSwitch } from '../components/ui/ThemeToggleSwitch';
 import { GoogleSignInButton } from '../components/ui/GoogleSignInButton';
 import { toast } from '../components/ui/Toast';
+import type { Complaint } from '../types';
 import type {
   ComplaintCategory,
   ComplaintConversationData,
@@ -98,6 +103,28 @@ export function VoiceAssistantPage() {
   const [textInput, setTextInput] = useState('');
   const [storageNote, setStorageNote] = useState('');
   const [summaryTimestamp] = useState(() => new Date().toLocaleString());
+  const [previousComplaints, setPreviousComplaints] = useState<Complaint[]>([]);
+  const [loadingPrevious, setLoadingPrevious] = useState(false);
+
+  const loadPreviousComplaints = useCallback(async () => {
+    if (!user) {
+      setPreviousComplaints([]);
+      return;
+    }
+    setLoadingPrevious(true);
+    try {
+      const list = await getComplaintsByUser();
+      setPreviousComplaints(list);
+    } catch {
+      // Non-blocking
+    } finally {
+      setLoadingPrevious(false);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void loadPreviousComplaints();
+  }, [loadPreviousComplaints]);
 
   const hasUserGestureRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -203,6 +230,7 @@ export function VoiceAssistantPage() {
         setShowSuccessModal(true);
         completeIdRef.current(savedId);
         toast(`${t('complaintSubmitted')}: ${savedId}`, { variant: 'success' });
+        void loadPreviousComplaints();
       } catch (err) {
         console.error('Voice complaint submission failed:', err);
         toast(err instanceof Error ? err.message : t('submissionFailed'), { variant: 'error' });
@@ -210,7 +238,7 @@ export function VoiceAssistantPage() {
         setIsSubmitting(false);
       }
     },
-    [user, t]
+    [user, t, loadPreviousComplaints]
   );
 
   const handleSubmission = useCallback(
@@ -937,6 +965,71 @@ export function VoiceAssistantPage() {
         onChange={handlePhotoChange}
         className="hidden"
       />
+
+      {/* MY PREVIOUS COMPLAINTS (Shows user's history + Sent By attribution) */}
+      {user && (
+        <Card padding="md" className="rounded-3xl space-y-4">
+          <div className="flex items-center justify-between border-b border-gray-100 dark:border-slate-800 pb-3">
+            <div className="flex items-center gap-2">
+              <FileText className="h-4 w-4 text-primary-600" />
+              <h2 className="text-sm font-bold text-gray-900 dark:text-slate-100">
+                My Previous Complaints ({previousComplaints.length})
+              </h2>
+            </div>
+            <Badge variant="default">
+              Sent by: {userProfile?.name || user.email}
+            </Badge>
+          </div>
+
+          {loadingPrevious ? (
+            <p className="text-xs text-gray-500 dark:text-slate-400 py-2">
+              Loading your previous complaints...
+            </p>
+          ) : previousComplaints.length === 0 ? (
+            <p className="text-xs text-gray-500 dark:text-slate-400 py-2">
+              No previous complaints yet. Speak above to submit your first grievance.
+            </p>
+          ) : (
+            <div className="space-y-2.5 max-h-72 overflow-y-auto">
+              {previousComplaints.map((item) => (
+                <div
+                  key={item.complaintId}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl bg-gray-50 dark:bg-slate-800/70 border border-gray-100 dark:border-slate-700"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-gray-900 dark:text-white">
+                        {item.complaintId}
+                      </span>
+                      <StatusBadge status={item.status} />
+                    </div>
+                    <p className="text-xs text-gray-800 dark:text-slate-200 line-clamp-2">
+                      {item.description}
+                    </p>
+                    <p className="text-[11px] text-gray-500 dark:text-slate-400 flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1">
+                        <User className="h-3 w-3" />
+                        Sent by: {item.submittedByName || userProfile?.name || user.email}
+                      </span>
+                      <span>•</span>
+                      <span className="truncate">{item.locationText}</span>
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => navigate(`/track/${item.complaintId}`)}
+                    className="shrink-0"
+                  >
+                    Track
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
 
       {/* SEPARATED CHAT HISTORY PANEL (Hidden by default, toggled on demand) */}
       {showChatHistory && (

@@ -40,6 +40,8 @@ export interface DepartmentNotification {
 export interface Complaint {
   complaintId: string;
   userId: string;
+  submittedByName?: string | null;
+  submittedByEmail?: string | null;
   category: ComplaintCategory;
   description: string;
   locationText: string;

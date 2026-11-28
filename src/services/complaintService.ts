@@ -119,6 +119,8 @@ export function sanitizeLocationForPublic(locationText: string): string {
 interface RawComplaint {
   complaintId: string;
   userId: string;
+  submittedByName?: string | null;
+  submittedByEmail?: string | null;
   category: ComplaintCategory;
   description: string;
   locationText: string;
