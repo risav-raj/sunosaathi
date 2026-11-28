@@ -70,6 +70,7 @@ export function VoiceAssistantPage() {
     autoDetect,
     setAutoDetect,
     predictLanguage,
+    applyDetectedLanguage,
     setLanguage,
     supportedLanguages,
   } = useLanguage();
@@ -301,13 +302,32 @@ export function VoiceAssistantPage() {
   const hasStartedRef = useRef(false);
 
   const handleCitizenTurn = useCallback(
-    async (rawText: string) => {
+    async (rawText: string, sttLangCode?: string) => {
       const cleaned = rawText.trim();
       if (!cleaned || isSubmitting) return;
 
-      const detectedLocalLang = autoDetect
+      let detectedLocalLang = autoDetect
         ? predictLanguage(cleaned)
         : currentLanguageRef.current;
+
+      if (autoDetect && sttLangCode) {
+        const norm = sttLangCode.toLowerCase();
+        if (norm.startsWith('hin') || norm === 'hi') {
+          detectedLocalLang = /[\u0900-\u097F]/.test(cleaned) ? 'hi' : 'hinglish';
+          applyDetectedLanguage(detectedLocalLang, 'Detected from speech');
+        } else if (norm.startsWith('bho')) {
+          detectedLocalLang = 'bhojpuri';
+          applyDetectedLanguage('bhojpuri', 'Detected Bhojpuri speech');
+        } else if (norm.startsWith('mai')) {
+          detectedLocalLang = 'maithili';
+          applyDetectedLanguage('maithili', 'Detected Maithili speech');
+        } else if (norm.startsWith('eng') || norm === 'en') {
+          if (detectedLocalLang === 'en') {
+            applyDetectedLanguage('en', 'Detected English speech');
+          }
+        }
+      }
+
       currentLanguageRef.current = detectedLocalLang;
       setControllerLang(detectedLocalLang);
 
@@ -334,11 +354,14 @@ export function VoiceAssistantPage() {
               : detectedLocalLang;
             currentLanguageRef.current = finalLang;
             setControllerLang(finalLang);
+            if (autoDetect && aiRes.detectedLanguage) {
+              applyDetectedLanguage(aiRes.detectedLanguage, 'Auto-detected by assistant');
+            }
             aiOverride = {
               detectedLanguage: finalLang,
               category: aiRes.category,
               locationHint: aiRes.locationHint,
-              reply: aiRes.reply,
+              reply: aiRes.reply || undefined,
             };
           }
         } catch {
@@ -353,7 +376,15 @@ export function VoiceAssistantPage() {
         fileInputRef.current?.click();
       }
     },
-    [autoDetect, isSubmitting, predictLanguage, sendInput, setControllerLang, step]
+    [
+      autoDetect,
+      isSubmitting,
+      predictLanguage,
+      applyDetectedLanguage,
+      sendInput,
+      setControllerLang,
+      step,
+    ]
   );
 
   const {
@@ -364,9 +395,9 @@ export function VoiceAssistantPage() {
     transcript,
     error: sttError,
     supported: sttSupported,
-  } = useSpeechRecognition((finalText) => {
+  } = useSpeechRecognition((finalText, sttLangCode) => {
     if (finalText) {
-      void handleCitizenTurn(finalText);
+      void handleCitizenTurn(finalText, sttLangCode);
     }
   });
 
@@ -377,10 +408,10 @@ export function VoiceAssistantPage() {
   useEffect(() => {
     autoStartListeningRef.current = (lang: Language) => {
       if (sttSupported && !isSubmitting && !isListening) {
-        startListening(lang);
+        startListening(lang, { autoDetect });
       }
     };
-  }, [sttSupported, isSubmitting, isListening, startListening]);
+  }, [sttSupported, isSubmitting, isListening, startListening, autoDetect]);
 
   useEffect(() => {
     return () => clearAutoMicTimer();
@@ -410,9 +441,9 @@ export function VoiceAssistantPage() {
     if (greeting) {
       void handleAssistantSpeak(greeting);
     } else if (sttSupported) {
-      startListening(currentLanguage);
+      startListening(currentLanguageRef.current, { autoDetect });
     }
-  }, [messages, handleAssistantSpeak, sttSupported, startListening, currentLanguage]);
+  }, [messages, handleAssistantSpeak, sttSupported, startListening, autoDetect]);
 
   const handleMicToggle = () => {
     clearAutoMicTimer();
@@ -429,7 +460,7 @@ export function VoiceAssistantPage() {
     if (isListening) {
       stopListening();
     } else {
-      startListening(currentLanguage);
+      startListening(currentLanguageRef.current, { autoDetect });
     }
   };
 

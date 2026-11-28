@@ -23,6 +23,7 @@ interface LanguageContextType {
   setLanguage: (lang: Language) => void;
   setAutoDetect: (enabled: boolean) => void;
   predictLanguage: (text?: string) => Language;
+  applyDetectedLanguage: (lang: Language, reason?: string) => void;
   supportedLanguages: typeof SUPPORTED_LANGUAGES;
   t: (key: string, params?: Record<string, string>) => string;
 }
@@ -475,6 +476,15 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     [autoDetect, currentLanguage]
   );
 
+  const applyDetectedLanguage = useCallback(
+    (lang: Language, reason = 'Auto-detected from speech') => {
+      if (!autoDetect) return;
+      setCurrentLanguage(lang);
+      setPredictedReason(reason);
+    },
+    [autoDetect]
+  );
+
   const t = useCallback(
     (key: string, params?: Record<string, string>) => {
       let translation = translations[currentLanguage]?.[key] || translations.en[key] || key;
@@ -497,6 +507,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
         setLanguage,
         setAutoDetect,
         predictLanguage,
+        applyDetectedLanguage,
         supportedLanguages: SUPPORTED_LANGUAGES,
         t,
       }}

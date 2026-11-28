@@ -484,7 +484,9 @@ Rules:
         const detectedLanguage =
           parsed.detectedLanguage && VALID_LANGUAGES.has(parsed.detectedLanguage)
             ? parsed.detectedLanguage
-            : 'en';
+            : /[\u0900-\u097F]/.test(message)
+              ? 'hi'
+              : 'en';
         const category =
           parsed.category && VALID_CATEGORIES.has(parsed.category) ? parsed.category : null;
 
