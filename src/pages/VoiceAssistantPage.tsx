@@ -19,6 +19,7 @@ import {
   EyeOff,
   FileText,
   User,
+  FolderOpen,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useLanguage } from '../context/LanguageContext';
@@ -49,6 +50,7 @@ import { Card } from '../components/ui/Card';
 import { Badge, StatusBadge } from '../components/ui/Badge';
 import { Input } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
+import { LiveCameraModal } from '../components/ui/LiveCameraModal';
 import { ThemeToggleSwitch } from '../components/ui/ThemeToggleSwitch';
 import { GoogleSignInButton } from '../components/ui/GoogleSignInButton';
 import { toast } from '../components/ui/Toast';
@@ -82,6 +84,7 @@ export function VoiceAssistantPage() {
   const [autoMicEnabled, setAutoMicEnabled] = useState(true);
   const [expressAiMode, setExpressAiMode] = useState(true);
   const [showSettings, setShowSettings] = useState(false);
+  const [showCameraModal, setShowCameraModal] = useState(false);
   // Chat history is hidden by default and separated from the Live Voice Session
   const [showChatHistory, setShowChatHistory] = useState(false);
   const [aiThinking, setAiThinking] = useState(false);
@@ -654,6 +657,10 @@ export function VoiceAssistantPage() {
     if (!hasStartedRef.current) {
       hasStartedRef.current = true;
       startConversation(currentLanguage, userProfile?.name);
+      // Attempt automatic voice introduction + auto-mic if browser gesture policy allows
+      if (voiceOutputEnabled && voiceMode === 'voice') {
+        hasUserGestureRef.current = true;
+      }
     } else {
       setControllerLang(currentLanguage);
     }
@@ -723,21 +730,28 @@ export function VoiceAssistantPage() {
     }
   };
 
+  const applySelectedPhotoFile = useCallback(
+    (file: File) => {
+      hasUserGestureRef.current = true;
+      const validation = validateImageFile(file);
+      if (!validation.valid) {
+        toast(validation.error || 'Invalid image', { variant: 'error' });
+        return;
+      }
+      if (pendingExpressBatch) {
+        void finalizeExpressSubmission(pendingExpressBatch, file);
+        return;
+      }
+      const preview = URL.createObjectURL(file);
+      attachPhoto(file, preview);
+    },
+    [pendingExpressBatch, finalizeExpressSubmission, attachPhoto]
+  );
+
   const handlePhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    hasUserGestureRef.current = true;
     const file = e.target.files?.[0];
     if (!file) return;
-    const validation = validateImageFile(file);
-    if (!validation.valid) {
-      toast(validation.error || 'Invalid image', { variant: 'error' });
-      return;
-    }
-    if (pendingExpressBatch) {
-      void finalizeExpressSubmission(pendingExpressBatch, file);
-      return;
-    }
-    const preview = URL.createObjectURL(file);
-    attachPhoto(file, preview);
+    applySelectedPhotoFile(file);
   };
 
   const handleSpeakSingleMessage = (text: string) => {
@@ -971,15 +985,27 @@ export function VoiceAssistantPage() {
               disabled={isSubmitting}
               onClick={() => {
                 hasUserGestureRef.current = true;
-                fileInputRef.current?.click();
+                setShowCameraModal(true);
               }}
               icon={<Camera className="h-4 w-4" />}
             >
-              Upload Photo for Accuracy
+              Click Live Photo
             </Button>
             <Button
               type="button"
               variant="secondary"
+              disabled={isSubmitting}
+              onClick={() => {
+                hasUserGestureRef.current = true;
+                fileInputRef.current?.click();
+              }}
+              icon={<FolderOpen className="h-4 w-4" />}
+            >
+              Upload from Folder
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
               loading={isSubmitting}
               onClick={() => {
                 hasUserGestureRef.current = true;
@@ -1025,7 +1051,18 @@ export function VoiceAssistantPage() {
         )}
 
         {step === 'photo' && (
-          <div className="flex justify-center gap-3">
+          <div className="flex flex-wrap justify-center gap-3">
+            <Button
+              type="button"
+              variant="primary"
+              onClick={() => {
+                hasUserGestureRef.current = true;
+                setShowCameraModal(true);
+              }}
+              icon={<Camera className="h-4 w-4" />}
+            >
+              Click Live Photo
+            </Button>
             <Button
               type="button"
               variant="secondary"
@@ -1033,9 +1070,9 @@ export function VoiceAssistantPage() {
                 hasUserGestureRef.current = true;
                 fileInputRef.current?.click();
               }}
-              icon={<Camera className="h-4 w-4" />}
+              icon={<FolderOpen className="h-4 w-4" />}
             >
-              {t('addPhoto')}
+              Upload from Folder
             </Button>
             <Button
               type="button"
@@ -1221,6 +1258,12 @@ export function VoiceAssistantPage() {
         accept="image/jpeg,image/png,image/webp,image/heic"
         onChange={handlePhotoChange}
         className="hidden"
+      />
+
+      <LiveCameraModal
+        open={showCameraModal}
+        onOpenChange={setShowCameraModal}
+        onCapture={applySelectedPhotoFile}
       />
 
       {/* MY PREVIOUS COMPLAINTS (Shows user's history + Sent By attribution) */}

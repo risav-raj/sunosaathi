@@ -13,6 +13,7 @@ import {
   Trash2,
   AlertCircle,
   CheckCircle,
+  FolderOpen,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useLanguage } from '../context/LanguageContext';
@@ -30,6 +31,7 @@ import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Input, Textarea } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
+import { LiveCameraModal } from '../components/ui/LiveCameraModal';
 import { toast } from '../components/ui/Toast';
 import type { CategoryInfo, ComplaintCategory, ComplaintFormData } from '../types';
 
@@ -83,6 +85,7 @@ export function ComplaintFormPage() {
   const [storageWarning, setStorageWarning] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [showSummaryModal, setShowSummaryModal] = useState(false);
+  const [showCameraModal, setShowCameraModal] = useState(false);
   const [error, setError] = useState('');
   const [locating, setLocating] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -514,22 +517,57 @@ export function ComplaintFormPage() {
                 )}
               </div>
             ) : (
-              <label className="block relative cursor-pointer">
+              <div className="space-y-3">
                 <input
                   ref={fileInputRef}
                   type="file"
                   accept="image/jpeg,image/png,image/webp,image/heic"
                   onChange={handlePhotoSelect}
-                  className="sr-only"
+                  className="hidden"
                 />
-                <div className="border-2 border-dashed border-gray-300 dark:border-slate-700 rounded-xl p-8 text-center hover:border-primary-400 hover:bg-primary-50/50 dark:hover:bg-slate-800/50 transition-colors">
-                  <Camera className="h-10 w-10 text-gray-400 mx-auto mb-2" />
-                  <p className="text-gray-700 dark:text-slate-200 font-medium text-sm mb-1">
-                    {t('clickToUpload')}
-                  </p>
-                  <p className="text-xs text-gray-500 dark:text-slate-400">{t('imageFormats')}</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowCameraModal(true)}
+                    className="border-2 border-dashed border-primary-300 dark:border-primary-700 rounded-xl p-6 text-center hover:border-primary-500 hover:bg-primary-50/50 dark:hover:bg-slate-800/50 transition-colors"
+                  >
+                    <Camera className="h-9 w-9 text-primary-600 dark:text-primary-400 mx-auto mb-2" />
+                    <p className="text-gray-800 dark:text-slate-100 font-semibold text-sm">
+                      Click Live Photo
+                    </p>
+                    <p className="text-xs text-gray-500 dark:text-slate-400 mt-0.5">
+                      Use camera on the spot
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="border-2 border-dashed border-gray-300 dark:border-slate-700 rounded-xl p-6 text-center hover:border-primary-400 hover:bg-primary-50/50 dark:hover:bg-slate-800/50 transition-colors"
+                  >
+                    <FolderOpen className="h-9 w-9 text-gray-500 dark:text-slate-400 mx-auto mb-2" />
+                    <p className="text-gray-800 dark:text-slate-100 font-semibold text-sm">
+                      Upload from Folder
+                    </p>
+                    <p className="text-xs text-gray-500 dark:text-slate-400 mt-0.5">
+                      {t('imageFormats')}
+                    </p>
+                  </button>
                 </div>
-              </label>
+                <LiveCameraModal
+                  open={showCameraModal}
+                  onOpenChange={setShowCameraModal}
+                  onCapture={(file) => {
+                    const validation = validateImageFile(file);
+                    if (!validation.valid) {
+                      setError(validation.error || 'Invalid image');
+                      return;
+                    }
+                    setError('');
+                    setPhotoFile(file);
+                    setPhotoPreview(URL.createObjectURL(file));
+                  }}
+                />
+              </div>
             )}
           </div>
         )}
