@@ -56,14 +56,6 @@ import type {
   VoiceMode,
 } from '../voice/voiceTypes';
 
-const STEP_LABELS: { id: ConversationStepId[]; label: string }[] = [
-  { id: ['problem_description', 'category_clarification'], label: '1. Problem' },
-  { id: ['category_followup'], label: '2. Details' },
-  { id: ['location'], label: '3. Location' },
-  { id: ['photo'], label: '4. Photo' },
-  { id: ['summary', 'completed'], label: '5. Confirm' },
-];
-
 export function VoiceAssistantPage() {
   const {
     t,
@@ -83,8 +75,7 @@ export function VoiceAssistantPage() {
   );
   const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(true);
   const [autoMicEnabled, setAutoMicEnabled] = useState(true);
-  const [expressAiMode, setExpressAiMode] = useState(true);
-  const [sessionActivated, setSessionActivated] = useState(false);
+  const expressAiMode = true;
   const [showSettings, setShowSettings] = useState(false);
   // Chat history is hidden by default and separated from the Live Voice Session
   const [showChatHistory, setShowChatHistory] = useState(false);
@@ -108,7 +99,6 @@ export function VoiceAssistantPage() {
   const [summaryTimestamp] = useState(() => new Date().toLocaleString());
   const [previousComplaints, setPreviousComplaints] = useState<Complaint[]>([]);
   const [loadingPrevious, setLoadingPrevious] = useState(false);
-  const [bgGpsStatus, setBgGpsStatus] = useState<'detecting' | 'ready' | 'unavailable'>('detecting');
   const bgGpsRef = useRef<{
     latitude: number;
     longitude: number;
@@ -117,7 +107,6 @@ export function VoiceAssistantPage() {
 
   const captureBackgroundGps = useCallback(async (timeoutMs = 6000) => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setBgGpsStatus('unavailable');
       return null;
     }
     try {
@@ -144,10 +133,8 @@ export function VoiceAssistantPage() {
       }
       const gpsData = { latitude: lat, longitude: lng, locationText };
       bgGpsRef.current = gpsData;
-      setBgGpsStatus('ready');
       return gpsData;
     } catch {
-      setBgGpsStatus('unavailable');
       return null;
     }
   }, []);
@@ -580,22 +567,9 @@ export function VoiceAssistantPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentLanguage, userProfile?.name]);
 
-  const handleBeginInteractiveVoice = useCallback(() => {
-    hasUserGestureRef.current = true;
-    setSessionActivated(true);
-    const greeting =
-      [...messages].reverse().find((m) => m.role === 'assistant')?.content || '';
-    if (greeting) {
-      void handleAssistantSpeak(greeting);
-    } else if (sttSupported) {
-      startListening(currentLanguageRef.current, { autoDetect });
-    }
-  }, [messages, handleAssistantSpeak, sttSupported, startListening, autoDetect]);
-
   const handleMicToggle = () => {
     clearAutoMicTimer();
     hasUserGestureRef.current = true;
-    setSessionActivated(true);
     if (!sttSupported) {
       toast(t('sttNotSupported'), { variant: 'warning' });
       setVoiceMode('text');
@@ -700,31 +674,27 @@ export function VoiceAssistantPage() {
 
   const categories = getCategories();
   const activeCat = categories.find((c) => c.id === conversationData.category);
-  const currentStepIdx = STEP_LABELS.findIndex((s) => s.id.includes(step));
   const latestAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
 
   return (
-    <div className="max-w-3xl mx-auto flex flex-col gap-5">
-      {/* Minimal Header: Live Session Controls + Hidden Chat Toggle + Settings Icon */}
+    <div className="max-w-3xl mx-auto flex flex-col gap-6">
+      {/* Minimal Header */}
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={() => navigate(user ? '/dashboard' : '/')}
-            className="p-2 rounded-xl text-gray-500 dark:text-slate-400 hover:bg-gray-100 dark:hover:bg-slate-800"
+            className="p-2 rounded-xl text-gray-500 dark:text-slate-400 hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors"
             aria-label={t('back')}
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
           <div>
             <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
-              Live Voice Session
+              Voice Assistant
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              {autoDetect
-                ? `Auto-Detected Language: ${currentLanguage.toUpperCase()}`
-                : `Language: ${currentLanguage.toUpperCase()}`}{' '}
-              • Customize in Settings ⚙️
+              Speak naturally in any language — AI handles the rest
             </p>
           </div>
         </div>
@@ -753,46 +723,28 @@ export function VoiceAssistantPage() {
         </div>
       </div>
 
-      {/* 5-Step Progress Indicator */}
-      <div className="grid grid-cols-5 gap-1.5">
-        {STEP_LABELS.map((item, idx) => {
-          const active = idx === currentStepIdx;
-          const done = currentStepIdx > idx || step === 'completed';
-          return (
-            <div
-              key={item.label}
-              className={clsx(
-                'px-2 py-1.5 rounded-lg text-center text-[11px] font-semibold border transition-colors',
-                done
-                  ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-200 dark:border-teal-800 text-teal-800 dark:text-teal-300'
-                  : active
-                    ? 'bg-primary-600 border-primary-600 text-white'
-                    : 'bg-white dark:bg-slate-900 border-gray-200 dark:border-slate-800 text-gray-500 dark:text-slate-400'
-              )}
-            >
-              {item.label}
-            </div>
-          );
-        })}
-      </div>
+      {/* REDESIGNED MODERN VOICE SESSION CARD (No step tabs, no cluttered status pills) */}
+      <Card
+        padding="lg"
+        className="relative overflow-hidden rounded-3xl text-center space-y-7 border border-slate-200/90 dark:border-slate-800 shadow-lg bg-gradient-to-b from-white via-slate-50/40 to-white dark:from-[#0e1729] dark:via-[#0b1322] dark:to-[#0e1729]"
+      >
+        <div className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 h-64 w-64 rounded-full bg-primary-200/30 dark:bg-primary-800/20 blur-3xl" />
 
-      {/* LIVE VOICE SESSION CARD (Separated from full chat history & settings) */}
-      <Card padding="lg" className="rounded-3xl text-center space-y-6">
-        {/* Current Assistant Prompt Only */}
+        {/* Assistant Prompt */}
         {latestAssistant && (
-          <div className="max-w-xl mx-auto space-y-2">
-            <span className="inline-block text-[11px] font-semibold uppercase tracking-wider text-primary-700 dark:text-primary-300 bg-primary-50 dark:bg-primary-950/60 px-3 py-1 rounded-full">
-              Suno Saathi
+          <div className="relative max-w-xl mx-auto space-y-2.5">
+            <span className="inline-block text-[11px] font-bold uppercase tracking-widest text-primary-700 dark:text-primary-300 bg-primary-50 dark:bg-primary-950/70 border border-primary-200/70 dark:border-primary-800/70 px-3.5 py-1 rounded-full">
+              Suno Saathi AI
             </span>
-            <p className="text-lg sm:text-xl font-semibold text-gray-900 dark:text-slate-100 font-hindi leading-relaxed">
+            <p className="text-lg sm:text-2xl font-semibold text-slate-900 dark:text-slate-100 font-hindi leading-relaxed">
               {latestAssistant.content}
             </p>
             {ttsSupported && (
-              <div className="flex items-center justify-center gap-2 pt-1">
+              <div className="flex items-center justify-center gap-3 pt-1">
                 <button
                   type="button"
                   onClick={() => handleSpeakSingleMessage(latestAssistant.content)}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-primary-700 dark:text-primary-300 hover:underline"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-700 dark:text-primary-300 hover:underline"
                 >
                   <Volume2 className="h-4 w-4" />
                   <span>{t('replay')}</span>
@@ -831,99 +783,42 @@ export function VoiceAssistantPage() {
           </div>
         )}
 
-        {/* Large Accessible Live Mic Control & Hands-Free Auto-Mic */}
+        {/* Single Iconic Centered Mic Button */}
         {voiceMode === 'voice' && step !== 'summary' && step !== 'completed' && (
-          <div className="flex flex-col items-center gap-3 py-2">
-            {!sessionActivated && !isListening && !isSpeaking ? (
-              <Button
-                type="button"
-                size="lg"
-                onClick={handleBeginInteractiveVoice}
-                icon={<Mic className="h-5 w-5" />}
-                className="shadow-md"
-              >
-                Start Voice Assistant &amp; Auto-Mic
-              </Button>
-            ) : null}
-
+          <div className="relative flex flex-col items-center gap-4 py-3">
             <button
               type="button"
               onClick={handleMicToggle}
               disabled={!sttSupported || isSubmitting}
               aria-label={isListening ? t('stopListening') : t('startListening')}
               className={clsx(
-                'relative h-24 w-24 rounded-full flex items-center justify-center text-white shadow-xl transition-transform active:scale-95 focus:outline-none focus:ring-4 focus:ring-primary-300 disabled:opacity-50',
-                isListening ? 'bg-red-600 hover:bg-red-700' : 'bg-primary-600 hover:bg-primary-700'
+                'relative h-28 w-28 rounded-full flex items-center justify-center text-white shadow-2xl transition-all duration-200 hover:scale-105 active:scale-95 focus:outline-none focus:ring-4 focus:ring-primary-300 dark:focus:ring-primary-800 disabled:opacity-50',
+                isListening
+                  ? 'bg-red-600 hover:bg-red-700'
+                  : 'bg-gradient-to-br from-primary-600 to-primary-800 hover:from-primary-500 hover:to-primary-700'
               )}
             >
               {isListening && (
                 <span className="absolute inset-0 rounded-full bg-red-400 animate-pulse-ring" />
               )}
               {isListening ? (
-                <MicOff className="h-10 w-10 relative z-10" />
+                <MicOff className="h-11 w-11 relative z-10" />
               ) : (
-                <Mic className="h-10 w-10 relative z-10" />
+                <Mic className="h-11 w-11 relative z-10" />
               )}
             </button>
 
-            <p className="text-sm font-medium text-gray-700 dark:text-slate-300">
-              {aiThinking
-                ? 'Understanding your issue...'
-                : isListening
-                  ? t('listening')
-                  : isSpeaking
-                    ? t('speaking')
-                    : t('startListening')}
+            <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+              {isSubmitting
+                ? 'Filing your complaint with GPS...'
+                : aiThinking
+                  ? 'Understanding your issue...'
+                  : isListening
+                    ? 'Listening... speak naturally'
+                    : isSpeaking
+                      ? t('speaking')
+                      : 'Tap the microphone and speak your problem'}
             </p>
-
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  hasUserGestureRef.current = true;
-                  setAutoMicEnabled((v) => !v);
-                }}
-                className={clsx(
-                  'text-xs font-medium px-3 py-1 rounded-full border transition-colors',
-                  autoMicEnabled
-                    ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
-                )}
-              >
-                {autoMicEnabled ? 'Auto-Mic: Active' : 'Auto-Mic: Manual'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setExpressAiMode((v) => !v)}
-                className={clsx(
-                  'text-xs font-medium px-3 py-1 rounded-full border transition-colors',
-                  expressAiMode
-                    ? 'bg-primary-50 dark:bg-primary-950/50 border-primary-200 dark:border-primary-800 text-primary-700 dark:text-primary-300'
-                    : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
-                )}
-              >
-                {expressAiMode
-                  ? 'AI Express: ON (Auto-GPS & Submit)'
-                  : 'AI Express: Guided Steps'}
-              </button>
-
-              <span
-                className={clsx(
-                  'text-xs font-medium px-3 py-1 rounded-full border inline-flex items-center gap-1',
-                  bgGpsStatus === 'ready'
-                    ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
-                )}
-              >
-                <MapPin className="h-3 w-3" />
-                {bgGpsStatus === 'ready'
-                  ? 'GPS: Ready'
-                  : bgGpsStatus === 'detecting'
-                    ? 'GPS: Updating...'
-                    : 'GPS: Spoken/Manual'}
-              </span>
-            </div>
 
             {(isListening || isSpeaking) && (
               <div className="flex items-center gap-1.5 h-8">
@@ -938,7 +833,7 @@ export function VoiceAssistantPage() {
             )}
 
             {transcript && (
-              <div className="w-full max-w-md p-3 rounded-xl bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-sm text-gray-800 dark:text-slate-100 font-hindi">
+              <div className="w-full max-w-md p-3.5 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-800 dark:text-slate-100 font-hindi shadow-xs">
                 {transcript}
               </div>
             )}
