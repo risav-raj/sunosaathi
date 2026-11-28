@@ -869,7 +869,7 @@ export function VoiceAssistantPage() {
                 <Button
                   type="button"
                   size="sm"
-                  onClick={() => navigate(`/complaint/track/${generatedId}`)}
+                  onClick={() => navigate(`/track/${generatedId}`)}
                 >
                   {t('trackComplaint')}
                 </Button>
@@ -1318,7 +1318,7 @@ export function VoiceAssistantPage() {
             fullWidth
             onClick={() => {
               setShowSuccessModal(false);
-              navigate(`/complaint/track/${generatedId}`);
+              navigate(`/track/${generatedId}`);
             }}
           >
             {t('trackComplaint')}

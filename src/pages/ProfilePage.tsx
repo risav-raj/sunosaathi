@@ -27,8 +27,11 @@ export function ProfilePage() {
             <User className="h-5 w-5 text-primary-600" />
             <span>{userProfile?.name || 'Citizen'}</span>
             <Badge variant={userProfile?.role === 'admin' ? 'info' : 'success'}>
-              {userProfile?.role || 'citizen'}
+              {userProfile?.isSuperAdmin ? 'Super Admin' : userProfile?.role || 'citizen'}
             </Badge>
+            {userProfile?.department && (
+              <Badge variant="default">Dept: {userProfile.department}</Badge>
+            )}
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-5 text-sm">
@@ -46,14 +49,14 @@ export function ProfilePage() {
             </span>
           </div>
 
-          <div className="pt-4 border-t border-gray-100 dark:border-slate-800 flex items-center justify-between">
+          <div className="pt-4 border-t border-gray-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <p className="font-medium text-gray-800 dark:text-slate-200">Appearance</p>
+              <p className="font-medium text-gray-800 dark:text-slate-200">Appearance &amp; Style Theme</p>
               <p className="text-xs text-gray-500 dark:text-slate-400">
-                Switch between Light and Dark theme
+                Choose your color style and Light or Dark theme
               </p>
             </div>
-            <ThemeToggleSwitch showLabel />
+            <ThemeToggleSwitch showLabel showStylePicker />
           </div>
         </CardContent>
       </Card>

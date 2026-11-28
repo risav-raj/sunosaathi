@@ -98,7 +98,7 @@ export function ComplaintTrackingPage() {
     e.preventDefault();
     const trimmed = searchId.trim().toUpperCase();
     if (trimmed) {
-      navigate(`/complaint/track/${trimmed}`);
+      navigate(`/track/${trimmed}`);
     }
   };
 

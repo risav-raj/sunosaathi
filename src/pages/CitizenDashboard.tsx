@@ -90,7 +90,7 @@ export function CitizenDashboard() {
           <Link to="/login">
             <Button icon={<LogIn className="h-4 w-4" />}>{t('login')}</Button>
           </Link>
-          <Link to="/dashboard/voice">
+          <Link to="/voice">
             <Button variant="secondary" icon={<Mic className="h-4 w-4" />}>
               {t('voiceAssistant')}
             </Button>
@@ -140,24 +140,24 @@ export function CitizenDashboard() {
             </p>
           </div>
           <div className="flex flex-col sm:flex-row gap-3 shrink-0">
-            <Link to="/dashboard/voice">
+            <Link to="/voice">
               <Button
                 size="lg"
                 variant="secondary"
                 className="w-full sm:w-auto bg-white text-primary-800 hover:bg-primary-50 shadow-sm"
                 icon={<Mic className="h-5 w-5" />}
               >
-                {t('newComplaint')}
+                Lodge by Voice
               </Button>
             </Link>
-            <Link to="/dashboard/complaint/new">
+            <Link to="/report">
               <Button
                 size="lg"
                 variant="ghost"
                 className="w-full sm:w-auto text-white border border-white/30 hover:bg-white/10"
                 icon={<Plus className="h-5 w-5" />}
               >
-                {t('newFormComplaint')}
+                Written Form
               </Button>
             </Link>
           </div>
@@ -216,7 +216,7 @@ export function CitizenDashboard() {
                   {t('noComplaintsYet')}
                 </h3>
                 <p className="text-gray-500 dark:text-slate-400 text-sm mb-4">{t('noComplaintsDesc')}</p>
-                <Link to="/dashboard/voice">
+                <Link to="/voice">
                   <Button icon={<Mic className="h-4 w-4" />}>{t('fileFirstComplaint')}</Button>
                 </Link>
               </div>
@@ -226,7 +226,7 @@ export function CitizenDashboard() {
                   <button
                     key={complaint.complaintId}
                     type="button"
-                    onClick={() => navigate(`/complaint/track/${complaint.complaintId}`)}
+                    onClick={() => navigate(`/track/${complaint.complaintId}`)}
                     className="w-full flex items-center justify-between gap-4 p-4 rounded-2xl bg-gray-50 dark:bg-slate-800/70 hover:bg-primary-50/40 dark:hover:bg-slate-800 transition-colors text-left border border-gray-100 dark:border-slate-700"
                   >
                     <div className="flex items-start gap-3 min-w-0">
@@ -268,7 +268,7 @@ export function CitizenDashboard() {
               <CardTitle>{t('quickActions')}</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
-              <Link to="/dashboard/voice" className="block">
+              <Link to="/voice" className="block">
                 <Button
                   variant="secondary"
                   fullWidth
@@ -283,7 +283,7 @@ export function CitizenDashboard() {
                   </div>
                 </Button>
               </Link>
-              <Link to="/complaint/track" className="block">
+              <Link to="/track" className="block">
                 <Button
                   variant="secondary"
                   fullWidth

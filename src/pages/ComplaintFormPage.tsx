@@ -279,7 +279,7 @@ export function ComplaintFormPage() {
       clearComplaintDraft();
       setShowSummaryModal(false);
       toast(`${t('complaintSubmitted')}: ${savedId}`, { variant: 'success' });
-      navigate(`/complaint/track/${savedId}`);
+      navigate(`/track/${savedId}`);
     } catch (err) {
       console.error('Complaint submission error:', err);
       const message = err instanceof Error ? err.message : t('submissionFailed');

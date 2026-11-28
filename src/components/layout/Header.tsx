@@ -36,23 +36,32 @@ export function Header() {
   const isActive = (path: string) =>
     path === '/' ? location.pathname === '/' : location.pathname.startsWith(path);
 
+  const role = userProfile?.role;
+  const homeLink = !user
+    ? '/'
+    : role === 'admin'
+      ? '/admin'
+      : role === 'official'
+        ? '/official'
+        : '/voice';
+
   const navLinks = [
     { path: '/', label: 'Intro', show: !user },
-    { path: '/voice', label: 'Home (Voice)', show: !!user },
-    { path: '/report', label: 'Written Report', show: !!user },
+    { path: '/voice', label: 'Home (Voice)', show: !!user && (role === 'citizen' || role === 'admin') },
+    { path: '/dashboard', label: t('dashboard'), show: !!user && (role === 'citizen' || role === 'admin') },
+    { path: '/report', label: 'Written Report', show: !!user && (role === 'citizen' || role === 'admin') },
+    { path: '/official', label: 'Department Desk', show: !!user && (role === 'official' || role === 'admin') },
+    { path: '/admin', label: 'Admin Console', show: !!user && role === 'admin' },
     { path: '/track', label: 'Track Status', show: !!user },
-    { path: '/dashboard', label: t('dashboard'), show: !!user && userProfile?.role === 'citizen' },
-    {
-      path: '/official',
-      label: 'Department Desk',
-      show: userProfile?.role === 'official',
-    },
-    {
-      path: '/admin',
-      label: 'Admin Console',
-      show: userProfile?.role === 'admin',
-    },
+    { path: '/dashboard/profile', label: t('profile'), show: !!user && role === 'official' },
   ];
+
+  const topBannerTitle =
+    role === 'admin'
+      ? 'Suno Saathi • Administrator & Super Admin Console'
+      : role === 'official'
+        ? 'Suno Saathi • Municipal Department Desk'
+        : 'Public Civic Grievance Redressal & Citizen Tracking Portal';
 
   const handleLogout = async () => {
     await logout();
@@ -65,9 +74,7 @@ export function Header() {
 
       <div className="bg-primary-900 text-white text-[11px] py-1 px-4">
         <div className="mx-auto max-w-7xl flex items-center justify-between">
-          <span className="font-medium tracking-wide">
-            Public Civic Grievance Redressal &amp; Citizen Tracking Portal
-          </span>
+          <span className="font-medium tracking-wide">{topBannerTitle}</span>
           <span className="hidden sm:inline text-primary-200">
             Voice-First Accessibility
           </span>
@@ -84,7 +91,7 @@ export function Header() {
       <nav className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8" aria-label="Main navigation">
         <div className="flex h-16 items-center justify-between gap-4">
           <div className="flex items-center gap-8">
-            <Link to="/" className="flex items-center gap-3 shrink-0 group" aria-label="Suno Saathi Home">
+            <Link to={homeLink} className="flex items-center gap-3 shrink-0 group" aria-label="Suno Saathi Home">
               <img
                 src="/icons/app-emblem.jpg"
                 alt="Suno Saathi Logo"
