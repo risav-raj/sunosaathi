@@ -36,7 +36,11 @@ import {
   getComplaintsByUser,
   saveComplaintDraft,
 } from '../services/complaintService';
-import { detectCategoryFromText } from '../voice/voiceConversationController';
+import {
+  detectCategoryFromText,
+  isAffirmative,
+  isNegative,
+} from '../voice/voiceConversationController';
 import { queryAiAssistant } from '../services/aiService';
 import { prepareComplaintPhoto, validateImageFile } from '../services/storageService';
 import { Button } from '../components/ui/Button';
@@ -99,6 +103,11 @@ export function VoiceAssistantPage() {
   const [summaryTimestamp] = useState(() => new Date().toLocaleString());
   const [previousComplaints, setPreviousComplaints] = useState<Complaint[]>([]);
   const [loadingPrevious, setLoadingPrevious] = useState(false);
+  const [pendingExpressBatch, setPendingExpressBatch] = useState<{
+    items: Array<{ category: ComplaintCategory; description: string }>;
+    language: Language;
+  } | null>(null);
+  const [expressPromptText, setExpressPromptText] = useState<string | null>(null);
   const bgGpsRef = useRef<{
     latitude: number;
     longitude: number;
@@ -337,10 +346,95 @@ export function VoiceAssistantPage() {
 
   const hasStartedRef = useRef(false);
 
+  const finalizeExpressSubmission = useCallback(
+    async (
+      batch: {
+        items: Array<{ category: ComplaintCategory; description: string }>;
+        language: Language;
+      },
+      photoFile?: File | null
+    ) => {
+      if (!user) return;
+      setIsSubmitting(true);
+      setStorageNote('');
+      try {
+        const gps = bgGpsRef.current || (await captureBackgroundGps(5000));
+        let photoUrl: string | null = null;
+        if (photoFile) {
+          try {
+            const prepared = await prepareComplaintPhoto(photoFile);
+            photoUrl = prepared.url;
+          } catch (uploadErr) {
+            const msg =
+              uploadErr instanceof Error
+                ? uploadErr.message
+                : 'Could not attach photo; complaint saved without photo.';
+            setStorageNote(msg);
+            toast(msg, { variant: 'warning' });
+          }
+        }
+
+        // Location is taken strictly from the user's device GPS (never from spoken text)
+        const deviceLocationText = gps?.locationText || 'Device GPS unavailable';
+        const createdIds: string[] = [];
+        for (const item of batch.items) {
+          const savedId = await createComplaint({
+            userId: user.uid,
+            category: item.category,
+            description: item.description,
+            locationText: deviceLocationText,
+            latitude: gps?.latitude ?? null,
+            longitude: gps?.longitude ?? null,
+            photoUrl,
+            preferredLanguage: batch.language,
+          });
+          createdIds.push(savedId);
+        }
+
+        const joinedIds = createdIds.join(', ');
+        setPendingExpressBatch(null);
+        setExpressPromptText(null);
+        setGeneratedId(createdIds[0]);
+        setShowSuccessModal(true);
+        completeIdRef.current(joinedIds);
+        toast(
+          createdIds.length > 1
+            ? `AI separated & filed ${createdIds.length} complaints: ${joinedIds}`
+            : `${t('complaintSubmitted')}: ${joinedIds}`,
+          { variant: 'success' }
+        );
+        void loadPreviousComplaints();
+      } catch (err) {
+        toast(err instanceof Error ? err.message : t('submissionFailed'), { variant: 'error' });
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [user, captureBackgroundGps, t, loadPreviousComplaints]
+  );
+
   const handleCitizenTurn = useCallback(
     async (rawText: string, sttLangCode?: string) => {
       const cleaned = rawText.trim();
       if (!cleaned || isSubmitting) return;
+
+      if (pendingExpressBatch) {
+        if (isAffirmative(cleaned)) {
+          fileInputRef.current?.click();
+          return;
+        }
+        if (isNegative(cleaned)) {
+          await finalizeExpressSubmission(pendingExpressBatch, null);
+          return;
+        }
+        const reminder =
+          pendingExpressBatch.language === 'hi'
+            ? 'कृपया फोटो अपलोड करने के लिए हाँ कहें या बिना फोटो सबमिट करने के लिए नहीं कहें।'
+            : 'Please say Yes to upload a photo for accuracy, or No to skip and submit.';
+        setExpressPromptText(reminder);
+        void handleAssistantSpeak(reminder);
+        return;
+      }
 
       let detectedLocalLang = autoDetect
         ? predictLanguage(cleaned)
@@ -458,44 +552,29 @@ export function VoiceAssistantPage() {
         }
 
         if (requestsToFile.length > 0) {
-          setIsSubmitting(true);
-          try {
-            const gps = bgGpsRef.current || (await captureBackgroundGps(2500));
-            const createdIds: string[] = [];
-            for (const item of requestsToFile) {
-              const loc =
-                item.locationHint ||
-                aiOverride.locationHint ||
-                gps?.locationText ||
-                'Location auto-captured';
-              const savedId = await createComplaint({
-                userId: user.uid,
-                category: item.category,
-                description: item.description,
-                locationText: loc,
-                latitude: gps?.latitude ?? null,
-                longitude: gps?.longitude ?? null,
-                photoUrl: null,
-                preferredLanguage: aiOverride.detectedLanguage || detectedLocalLang,
-              });
-              createdIds.push(savedId);
-            }
-            const joinedIds = createdIds.join(', ');
-            setGeneratedId(createdIds[0]);
-            setShowSuccessModal(true);
-            completeIdRef.current(joinedIds);
-            toast(
-              createdIds.length > 1
-                ? `AI separated & filed ${createdIds.length} complaints: ${joinedIds}`
-                : `${t('complaintSubmitted')}: ${joinedIds}`,
-              { variant: 'success' }
-            );
-            void loadPreviousComplaints();
-          } catch (err) {
-            toast(err instanceof Error ? err.message : t('submissionFailed'), { variant: 'error' });
-          } finally {
-            setIsSubmitting(false);
+          // Ensure device GPS is captured in background; never use spoken text as location
+          if (!bgGpsRef.current) {
+            void captureBackgroundGps(5000);
           }
+          const finalLang = aiOverride.detectedLanguage || detectedLocalLang;
+          const batch = {
+            items: requestsToFile.map((item) => ({
+              category: item.category,
+              description: item.description,
+            })),
+            language: finalLang,
+          };
+          setPendingExpressBatch(batch);
+
+          const photoQuestion =
+            finalLang === 'hi'
+              ? 'मैंने आपकी समस्या समझ ली है और आपके डिवाइस की GPS लोकेशन ले ली है। बेहतर सटीकता के लिए क्या आप फोटो अपलोड करना चाहेंगे?'
+              : finalLang === 'hinglish'
+                ? 'Maine aapki samasya samajh li hai aur device GPS location le li hai. Behtar accuracy ke liye kya aap photo upload karna chahenge?'
+                : 'I understood your issue and captured your device GPS location. Would you like to upload a photo for more accuracy?';
+
+          setExpressPromptText(photoQuestion);
+          void handleAssistantSpeak(photoQuestion);
           return;
         }
       }
@@ -508,6 +587,9 @@ export function VoiceAssistantPage() {
     [
       autoDetect,
       isSubmitting,
+      pendingExpressBatch,
+      finalizeExpressSubmission,
+      handleAssistantSpeak,
       predictLanguage,
       applyDetectedLanguage,
       sendInput,
@@ -516,8 +598,6 @@ export function VoiceAssistantPage() {
       expressAiMode,
       user,
       captureBackgroundGps,
-      t,
-      loadPreviousComplaints,
     ]
   );
 
@@ -639,6 +719,10 @@ export function VoiceAssistantPage() {
       toast(validation.error || 'Invalid image', { variant: 'error' });
       return;
     }
+    if (pendingExpressBatch) {
+      void finalizeExpressSubmission(pendingExpressBatch, file);
+      return;
+    }
     const preview = URL.createObjectURL(file);
     attachPhoto(file, preview);
   };
@@ -655,6 +739,8 @@ export function VoiceAssistantPage() {
     stopTTS();
     abortListening();
     setStorageNote('');
+    setPendingExpressBatch(null);
+    setExpressPromptText(null);
     startConversation(currentLanguage, userProfile?.name);
   };
 
@@ -731,19 +817,21 @@ export function VoiceAssistantPage() {
         <div className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 h-64 w-64 rounded-full bg-primary-200/30 dark:bg-primary-800/20 blur-3xl" />
 
         {/* Assistant Prompt */}
-        {latestAssistant && (
+        {(expressPromptText || latestAssistant) && (
           <div className="relative max-w-xl mx-auto space-y-2.5">
             <span className="inline-block text-[11px] font-bold uppercase tracking-widest text-primary-700 dark:text-primary-300 bg-primary-50 dark:bg-primary-950/70 border border-primary-200/70 dark:border-primary-800/70 px-3.5 py-1 rounded-full">
               Suno Saathi AI
             </span>
             <p className="text-lg sm:text-2xl font-semibold text-slate-900 dark:text-slate-100 font-hindi leading-relaxed">
-              {latestAssistant.content}
+              {expressPromptText || latestAssistant?.content}
             </p>
             {ttsSupported && (
               <div className="flex items-center justify-center gap-3 pt-1">
                 <button
                   type="button"
-                  onClick={() => handleSpeakSingleMessage(latestAssistant.content)}
+                  onClick={() =>
+                    handleSpeakSingleMessage(expressPromptText || latestAssistant?.content || '')
+                  }
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-700 dark:text-primary-300 hover:underline"
                 >
                   <Volume2 className="h-4 w-4" />
@@ -837,6 +925,35 @@ export function VoiceAssistantPage() {
                 {transcript}
               </div>
             )}
+          </div>
+        )}
+
+        {/* Photo Accuracy Prompt Actions (Express AI Mode) */}
+        {pendingExpressBatch && step !== 'completed' && (
+          <div className="relative flex flex-wrap justify-center gap-3 pt-1 animate-fade-up">
+            <Button
+              type="button"
+              variant="primary"
+              disabled={isSubmitting}
+              onClick={() => {
+                hasUserGestureRef.current = true;
+                fileInputRef.current?.click();
+              }}
+              icon={<Camera className="h-4 w-4" />}
+            >
+              Upload Photo for Accuracy
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              loading={isSubmitting}
+              onClick={() => {
+                hasUserGestureRef.current = true;
+                void finalizeExpressSubmission(pendingExpressBatch, null);
+              }}
+            >
+              Skip Photo &amp; Submit
+            </Button>
           </div>
         )}
 
