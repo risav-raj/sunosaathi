@@ -24,6 +24,7 @@ interface RawUser {
   email: string;
   role: 'citizen' | 'official' | 'admin';
   department?: 'roads' | 'electrical' | 'water' | 'sanitation' | 'all' | null;
+  isSuperAdmin?: boolean;
   preferredLanguage: Language;
   createdAt: string;
   updatedAt: string;
@@ -36,6 +37,7 @@ function toUserProfile(raw: RawUser): UserProfile {
     email: raw.email,
     role: raw.role === 'admin' ? 'admin' : raw.role === 'official' ? 'official' : 'citizen',
     department: raw.department || null,
+    isSuperAdmin: Boolean(raw.isSuperAdmin),
     preferredLanguage: raw.preferredLanguage || 'en',
     createdAt: new Date(raw.createdAt),
     updatedAt: new Date(raw.updatedAt),

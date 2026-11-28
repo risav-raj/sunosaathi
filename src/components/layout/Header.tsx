@@ -37,10 +37,10 @@ export function Header() {
     path === '/' ? location.pathname === '/' : location.pathname.startsWith(path);
 
   const navLinks = [
-    { path: '/', label: t('home'), show: true },
-    { path: '/voice', label: 'Voice Grievance', show: true },
-    { path: '/report', label: 'Written Report', show: true },
-    { path: '/track', label: 'Track Status', show: true },
+    { path: '/', label: 'Intro', show: !user },
+    { path: '/voice', label: 'Home (Voice)', show: !!user },
+    { path: '/report', label: 'Written Report', show: !!user },
+    { path: '/track', label: 'Track Status', show: !!user },
     { path: '/dashboard', label: t('dashboard'), show: !!user && userProfile?.role === 'citizen' },
     {
       path: '/official',
@@ -122,7 +122,12 @@ export function Header() {
           </div>
 
           <div className="flex items-center gap-2.5 sm:gap-3">
-            <ThemeToggleSwitch />
+            <div className="hidden sm:block">
+              <ThemeToggleSwitch showStylePicker />
+            </div>
+            <div className="sm:hidden">
+              <ThemeToggleSwitch />
+            </div>
 
             {user ? (
               <div className="flex items-center gap-2">
@@ -199,6 +204,9 @@ export function Header() {
 
             {user ? (
               <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col gap-2">
+                <div className="px-3 py-1">
+                  <ThemeToggleSwitch showLabel showStylePicker />
+                </div>
                 <span className="px-3 text-sm font-medium text-slate-700 dark:text-slate-300">
                   {userProfile?.name || user.email}
                 </span>
@@ -207,21 +215,26 @@ export function Header() {
                 </Button>
               </div>
             ) : (
-              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-2">
-                <Link
-                  to="/login"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="px-3 py-2.5 text-center text-sm font-medium text-primary-700 dark:text-primary-200 bg-primary-50 dark:bg-slate-800 rounded-lg"
-                >
-                  Citizen Sign In
-                </Link>
-                <Link
-                  to="/register"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="px-3 py-2.5 text-center text-sm font-medium text-white bg-primary-700 rounded-lg"
-                >
-                  {t('register')}
-                </Link>
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                <div className="px-1">
+                  <ThemeToggleSwitch showLabel showStylePicker />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <Link
+                    to="/login"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="px-3 py-2.5 text-center text-sm font-medium text-primary-700 dark:text-primary-200 bg-primary-50 dark:bg-slate-800 rounded-lg"
+                  >
+                    Citizen Sign In
+                  </Link>
+                  <Link
+                    to="/register"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="px-3 py-2.5 text-center text-sm font-medium text-white bg-primary-700 rounded-lg"
+                  >
+                    {t('register')}
+                  </Link>
+                </div>
               </div>
             )}
           </div>

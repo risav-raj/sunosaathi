@@ -8,12 +8,15 @@ import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 
 export function Layout() {
+  const location = useLocation();
   return (
     <ToastProvider>
       <div className="flex min-h-screen flex-col bg-gray-50 dark:bg-slate-950 transition-colors">
         <Header />
         <main className="flex-1">
-          <Outlet />
+          <div key={location.pathname} className="animate-page-enter">
+            <Outlet />
+          </div>
         </main>
         <Footer />
       </div>
@@ -22,12 +25,13 @@ export function Layout() {
 }
 
 export function AuthLayout() {
+  const location = useLocation();
   return (
     <ToastProvider>
       <div className="flex min-h-screen flex-col bg-gradient-to-b from-primary-50/60 via-gray-50 to-white dark:from-slate-950 dark:via-slate-950 dark:to-slate-900 transition-colors">
         <Header />
         <main className="flex-1 flex items-center justify-center py-8 sm:py-12 px-4">
-          <div className="w-full max-w-5xl flex justify-center">
+          <div key={location.pathname} className="w-full max-w-5xl flex justify-center animate-page-enter">
             <Outlet />
           </div>
         </main>
@@ -43,12 +47,13 @@ export function DashboardLayout() {
   const location = useLocation();
 
   const mobileNav = [
-    { path: '/dashboard', label: t('dashboard'), icon: LayoutDashboard, show: true },
-    { path: '/dashboard/voice', label: 'Voice', icon: Mic, show: true },
-    { path: '/dashboard/complaint/new', label: 'Form', icon: FilePlus, show: true },
-    { path: '/complaint/track', label: 'Track', icon: Search, show: true },
-    { path: '/official', label: 'Dept Desk', icon: Building2, show: userProfile?.role === 'official' },
+    { path: '/dashboard', label: t('dashboard'), icon: LayoutDashboard, show: userProfile?.role === 'citizen' || userProfile?.role === 'admin' },
+    { path: '/voice', label: 'Voice Home', icon: Mic, show: userProfile?.role === 'citizen' || userProfile?.role === 'admin' },
+    { path: '/dashboard/complaint/new', label: 'Form', icon: FilePlus, show: userProfile?.role === 'citizen' || userProfile?.role === 'admin' },
+    { path: '/track', label: 'Track', icon: Search, show: true },
+    { path: '/official', label: 'Dept Desk', icon: Building2, show: userProfile?.role === 'official' || userProfile?.role === 'admin' },
     { path: '/admin', label: 'Admin', icon: ShieldCheck, show: userProfile?.role === 'admin' },
+    { path: '/dashboard/profile', label: t('profile'), icon: User, show: true },
   ];
 
   return (
@@ -87,7 +92,9 @@ export function DashboardLayout() {
             <DashboardSidebar />
           </aside>
           <main className="flex-1 p-4 sm:p-6 lg:p-8 min-w-0">
-            <Outlet />
+            <div key={location.pathname} className="animate-page-enter">
+              <Outlet />
+            </div>
           </main>
         </div>
         <Footer />
@@ -102,16 +109,16 @@ function DashboardSidebar() {
   const location = useLocation();
 
   const navItems = [
-    { path: '/dashboard', label: t('dashboard'), icon: LayoutDashboard, show: true },
-    { path: '/dashboard/voice', label: t('voiceAssistant'), icon: Mic, show: true },
-    { path: '/dashboard/complaint/new', label: t('newFormComplaint'), icon: FilePlus, show: true },
-    { path: '/complaint/track', label: t('trackComplaint'), icon: Search, show: true },
+    { path: '/dashboard', label: t('dashboard'), icon: LayoutDashboard, show: userProfile?.role === 'citizen' || userProfile?.role === 'admin' },
+    { path: '/voice', label: 'Voice Home', icon: Mic, show: userProfile?.role === 'citizen' || userProfile?.role === 'admin' },
+    { path: '/dashboard/complaint/new', label: t('newFormComplaint'), icon: FilePlus, show: userProfile?.role === 'citizen' || userProfile?.role === 'admin' },
+    { path: '/track', label: t('trackComplaint'), icon: Search, show: true },
     { path: '/dashboard/profile', label: t('profile'), icon: User, show: true },
     {
       path: '/official',
       label: 'Department Desk',
       icon: Building2,
-      show: userProfile?.role === 'official',
+      show: userProfile?.role === 'official' || userProfile?.role === 'admin',
     },
     {
       path: '/admin',

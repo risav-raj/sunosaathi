@@ -17,12 +17,22 @@ export interface AdminEntryCheck {
 
 export interface AdminPortalSettingsResponse {
   settings: Array<{ setting_key: string; setting_value: string; updated_at: string }>;
+  isSuperAdmin?: boolean;
+  elevenLabsConfigured?: boolean;
   databaseConfirmed: boolean;
+  databaseQuota?: string;
   tables: {
     users: number;
     complaints: number;
     statusHistory: number;
   };
+  auditLogs?: Array<{
+    id: string;
+    actor_email: string;
+    action: string;
+    target: string;
+    created_at: string;
+  }>;
 }
 
 export async function resolveAdminEntry(
@@ -55,6 +65,9 @@ export async function updateAdminPortalSettings(updates: {
   adminDomain?: string;
   googleClientId?: string;
   elevenLabsVoiceId?: string;
+  demoCitizenEnabled?: boolean;
+  demoAdminEnabled?: boolean;
+  elevenLabsApiKey?: string;
 }): Promise<{ ok: boolean; settings: AdminPortalSettingsResponse['settings'] }> {
   return apiRequest<{ ok: boolean; settings: AdminPortalSettingsResponse['settings'] }>(
     '/admin/settings',
@@ -71,6 +84,7 @@ export interface ManagedUserRecord {
   email: string;
   role: 'citizen' | 'official' | 'admin';
   department: 'roads' | 'electrical' | 'water' | 'sanitation' | 'all' | null;
+  isSuperAdmin?: boolean;
   preferredLanguage: Language;
   createdAt: string;
   updatedAt: string;

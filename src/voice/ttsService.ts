@@ -89,17 +89,23 @@ export function selectBestVoice(
     return preferredVoice;
   }
 
+  const isSoftPreferred = (v: SpeechSynthesisVoice) =>
+    /(neerja|swara|heera|kalpana|aira|aria|zira|samantha|natural|google|female)/i.test(v.name);
+
   const codes = FALLBACK_LANG_CODES[lang] || ['hi-IN', 'en-IN'];
   for (const code of codes) {
-    const exact = list.find((v) => v.lang.toLowerCase() === code.toLowerCase());
-    if (exact) return exact;
-    const prefix = list.find((v) =>
+    const exactMatches = list.filter((v) => v.lang.toLowerCase() === code.toLowerCase());
+    const softExact = exactMatches.find(isSoftPreferred) || exactMatches[0];
+    if (softExact) return softExact;
+
+    const prefixMatches = list.filter((v) =>
       v.lang.toLowerCase().startsWith(code.split('-')[0].toLowerCase())
     );
-    if (prefix) return prefix;
+    const softPrefix = prefixMatches.find(isSoftPreferred) || prefixMatches[0];
+    if (softPrefix) return softPrefix;
   }
 
-  return list[0] || null;
+  return list.find(isSoftPreferred) || list[0] || null;
 }
 
 export function getVoiceAvailability(
@@ -175,9 +181,13 @@ export async function speak(options: TTSOptions): Promise<void> {
   const voices = await ensureVoicesLoaded();
   const synth = window.speechSynthesis;
 
-  // Cancel any existing speech to avoid overlap
+  // Cancel any existing speech to avoid overlap cleanly (short pause avoids Chromium speak() race)
   if (synth.speaking || synth.pending) {
     synth.cancel();
+    await new Promise((r) => setTimeout(r, 55));
+  }
+  if (synth.paused) {
+    synth.resume();
   }
 
   const currentId = ++activeUtteranceId;

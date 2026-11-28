@@ -18,6 +18,7 @@ export interface Env {
   GOOGLE_CLIENT_SECRET?: string;
   ELEVENLABS_API_KEY?: string;
   ELEVENLABS_VOICE_ID?: string;
+  SUPER_ADMIN_EMAILS?: string;
 }
 
 export type DepartmentCode = 'roads' | 'electrical' | 'water' | 'sanitation' | 'all';
@@ -30,6 +31,7 @@ interface UserRow {
   password_salt: string;
   role: 'citizen' | 'official' | 'admin';
   department: string | null;
+  is_super_admin?: number;
   preferred_language: string;
   created_at: string;
   updated_at: string;
@@ -107,9 +109,51 @@ function json(data: unknown, status = 200, headers: Record<string, string> = {})
     headers: {
       'Content-Type': 'application/json',
       'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
+      'Permissions-Policy': 'microphone=(self), geolocation=(self), camera=(self)',
       ...headers,
     },
   });
+}
+
+function isSuperAdminUser(row: UserRow, env: Env): boolean {
+  if (Number(row.is_super_admin || 0) === 1) return true;
+  const allowList = (env.SUPER_ADMIN_EMAILS || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return allowList.includes(row.email.toLowerCase());
+}
+
+async function getPortalSettingsMap(env: Env): Promise<Map<string, string>> {
+  try {
+    const { results } = await env.DB.prepare(
+      'SELECT setting_key, setting_value FROM portal_settings'
+    ).all<{ setting_key: string; setting_value: string }>();
+    return new Map(results.map((r) => [r.setting_key, r.setting_value]));
+  } catch {
+    return new Map();
+  }
+}
+
+async function writeSecurityAuditLog(
+  env: Env,
+  actor: { id: string; email: string },
+  action: string,
+  target: string
+): Promise<void> {
+  try {
+    await env.DB.prepare(
+      `INSERT INTO security_audit_logs (id, actor_user_id, actor_email, action, target, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+      .bind(`aud_${randomToken(8)}`, actor.id, actor.email, action, target.slice(0, 200), new Date().toISOString())
+      .run();
+  } catch {
+    // Non-blocking audit insert if table has not yet migrated
+  }
 }
 
 function toHex(buffer: ArrayBuffer): string {
@@ -236,13 +280,14 @@ async function purgeExpiredResolvedComplaints(env: Env): Promise<number> {
   }
 }
 
-function sanitizeUser(row: UserRow) {
+function sanitizeUser(row: UserRow, env?: Env) {
   return {
     uid: row.id,
     name: row.name,
     email: row.email,
     role: row.role,
     department: row.department || null,
+    isSuperAdmin: env ? isSuperAdminUser(row, env) : Number(row.is_super_admin || 0) === 1,
     preferredLanguage: row.preferred_language,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -453,18 +498,31 @@ Rules:
 
     // Auth: Public auth & voice capabilities config (zero secrets leaked)
     if (path === '/auth/config' && method === 'GET') {
-      const row = await env.DB.prepare(
-        "SELECT setting_value FROM portal_settings WHERE setting_key = 'google_client_id'"
-      )
-        .first<{ setting_value: string }>()
-        .catch(() => null);
-
-      const googleClientId = (env.GOOGLE_CLIENT_ID || row?.setting_value || '').trim();
+      const settingsMap = await getPortalSettingsMap(env);
+      const googleClientId = (env.GOOGLE_CLIENT_ID || settingsMap.get('google_client_id') || '').trim();
       const googleRedirectAvailable = Boolean(googleClientId && env.GOOGLE_CLIENT_SECRET?.trim());
+      const elevenKey = (env.ELEVENLABS_API_KEY || settingsMap.get('elevenlabs_api_key') || '').trim();
+      const elevenLabsVoiceId = (
+        settingsMap.get('elevenlabs_voice_id') ||
+        env.ELEVENLABS_VOICE_ID ||
+        'EXAVITQu4vr4xnSDxMaL'
+      ).trim();
+      const demoCitizenSetting = settingsMap.get('demo_citizen_enabled');
+      const demoAdminSetting = settingsMap.get('demo_admin_enabled');
+      const localDemoDefault = env.DEMO_MODE === 'true';
+
+      const demoCitizenEnabled =
+        demoCitizenSetting === 'true' || (localDemoDefault && demoCitizenSetting !== 'false');
+      const demoAdminEnabled =
+        demoAdminSetting === 'true' || (localDemoDefault && demoAdminSetting !== 'false');
+
       return json({
         googleClientId,
         googleRedirectAvailable,
-        elevenLabsEnabled: Boolean(env.ELEVENLABS_API_KEY && env.ELEVENLABS_API_KEY.trim()),
+        elevenLabsEnabled: Boolean(elevenKey),
+        elevenLabsVoiceId,
+        demoCitizenEnabled,
+        demoAdminEnabled,
       });
     }
 
@@ -732,15 +790,16 @@ Rules:
 
       const token = await createSession(env, userRow.id);
       return json(
-        { user: sanitizeUser(userRow), token },
+        { user: sanitizeUser(userRow, env), token },
         200,
         { 'Set-Cookie': buildSessionCookie(token, request, 7 * 24 * 3600) }
       );
     }
 
-    // ElevenLabs Soft-Voice Text-to-Speech
+    // ElevenLabs Soft-Voice Text-to-Speech (supports live voice switching + D1 key/voice config)
     if (path === '/voice/tts' && method === 'POST') {
-      const apiKey = env.ELEVENLABS_API_KEY?.trim();
+      const settingsMap = await getPortalSettingsMap(env);
+      const apiKey = (env.ELEVENLABS_API_KEY || settingsMap.get('elevenlabs_api_key') || '').trim();
       if (!apiKey) {
         return json({ fallback: true }, 503);
       }
@@ -751,13 +810,17 @@ Rules:
         return json({ error: 'Text is required.' }, 400);
       }
 
-      const voiceRow = await env.DB.prepare(
-        "SELECT setting_value FROM portal_settings WHERE setting_key = 'elevenlabs_voice_id'"
-      )
-        .first<{ setting_value: string }>()
-        .catch(() => null);
+      const requestedVoiceId =
+        typeof body?.voiceId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(body.voiceId.trim())
+          ? body.voiceId.trim()
+          : '';
       // EXAVITQu4vr4xnSDxMaL = ElevenLabs "Sarah" (soft, warm, natural voice)
-      const voiceId = (env.ELEVENLABS_VOICE_ID || voiceRow?.setting_value || 'EXAVITQu4vr4xnSDxMaL').trim();
+      const voiceId = (
+        requestedVoiceId ||
+        settingsMap.get('elevenlabs_voice_id') ||
+        env.ELEVENLABS_VOICE_ID ||
+        'EXAVITQu4vr4xnSDxMaL'
+      ).trim();
 
       const elResponse = await fetch(
         `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
@@ -772,9 +835,9 @@ Rules:
             text: text.slice(0, 1000),
             model_id: 'eleven_multilingual_v2',
             voice_settings: {
-              stability: 0.45,
+              stability: 0.48,
               similarity_boost: 0.78,
-              style: 0.2,
+              style: 0.18,
               use_speaker_boost: true,
             },
           }),
@@ -790,13 +853,15 @@ Rules:
         headers: {
           'Content-Type': 'audio/mpeg',
           'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
         },
       });
     }
 
     // ElevenLabs Speech-to-Text (Scribe v1)
     if (path === '/voice/stt' && method === 'POST') {
-      const apiKey = env.ELEVENLABS_API_KEY?.trim();
+      const settingsMap = await getPortalSettingsMap(env);
+      const apiKey = (env.ELEVENLABS_API_KEY || settingsMap.get('elevenlabs_api_key') || '').trim();
       if (!apiKey) {
         return json({ fallback: true }, 503);
       }
@@ -907,19 +972,29 @@ Rules:
 
       const token = await createSession(env, userRow.id);
       return json(
-        { user: sanitizeUser(userRow), token },
+        { user: sanitizeUser(userRow, env), token },
         200,
         { 'Set-Cookie': buildSessionCookie(token, request, 7 * 24 * 3600) }
       );
     }
 
-    // Auth: Demo quick login (enabled only when DEMO_MODE === 'true')
+    // Auth: Demo quick login (governed dynamically by Super Admin toggles in D1 portal_settings)
     if (path === '/auth/demo' && method === 'POST') {
-      if (env.DEMO_MODE !== 'true') {
-        return json({ error: 'Demo quick login is disabled in production.' }, 403);
-      }
+      const settingsMap = await getPortalSettingsMap(env);
       const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
       const role = body?.role === 'admin' ? 'admin' : 'citizen';
+
+      const settingKey = role === 'admin' ? 'demo_admin_enabled' : 'demo_citizen_enabled';
+      const settingVal = settingsMap.get(settingKey);
+      const isEnabled =
+        settingVal === 'true' || (env.DEMO_MODE === 'true' && settingVal !== 'false');
+
+      if (!isEnabled) {
+        return json(
+          { error: `Demo ${role} login is currently disabled by portal security policy.` },
+          403
+        );
+      }
       const demoEmail =
         role === 'admin' ? 'admin@demo.sunosaathi.app' : 'citizen@demo.sunosaathi.app';
 
@@ -927,12 +1002,12 @@ Rules:
         .bind(demoEmail)
         .first<UserRow>();
       if (!userRow) {
-        return json({ error: 'Demo accounts are not seeded in local D1 yet.' }, 404);
+        return json({ error: 'Demo accounts are not seeded in Cloudflare D1 yet.' }, 404);
       }
 
       const token = await createSession(env, userRow.id);
       return json(
-        { user: sanitizeUser(userRow), token },
+        { user: sanitizeUser(userRow, env), token },
         200,
         { 'Set-Cookie': buildSessionCookie(token, request, 7 * 24 * 3600) }
       );
@@ -942,7 +1017,7 @@ Rules:
     if (path === '/auth/me' && method === 'GET') {
       const user = await getAuthenticatedUser(request, env);
       if (!user) return json({ user: null }, 200);
-      return json({ user: sanitizeUser(user) }, 200);
+      return json({ user: sanitizeUser(user, env) }, 200);
     }
 
     // Auth: Update profile (never allows changing role!)
@@ -1506,7 +1581,8 @@ Rules:
         .run();
 
       const created = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(uid).first<UserRow>();
-      return json({ ok: true, user: created ? sanitizeUser(created) : null }, 201);
+      await writeSecurityAuditLog(env, user, 'create_user', email);
+      return json({ ok: true, user: created ? sanitizeUser(created, env) : null }, 201);
     }
 
     const adminUserMatch = path.match(/^\/admin\/users\/([^/]+)$/);
@@ -1520,6 +1596,9 @@ Rules:
         .bind(targetId)
         .first<UserRow>();
       if (!target) return json({ error: 'User not found.' }, 404);
+      if (isSuperAdminUser(target, env) && !isSuperAdminUser(admin, env)) {
+        return json({ error: 'Only a Super Admin can modify a Super Admin account.' }, 403);
+      }
 
       const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
       const name = body?.name ? String(body.name).trim() : target.name;
@@ -1555,7 +1634,8 @@ Rules:
       const updated = await env.DB.prepare('SELECT * FROM users WHERE id = ?')
         .bind(targetId)
         .first<UserRow>();
-      return json({ ok: true, user: updated ? sanitizeUser(updated) : null });
+      await writeSecurityAuditLog(env, admin, 'update_user', target.email);
+      return json({ ok: true, user: updated ? sanitizeUser(updated, env) : null });
     }
 
     if (adminUserMatch && method === 'DELETE') {
@@ -1567,8 +1647,17 @@ Rules:
       if (targetId === admin.id) {
         return json({ error: 'You cannot delete your own active admin account.' }, 400);
       }
+      const target = await env.DB.prepare('SELECT * FROM users WHERE id = ?')
+        .bind(targetId)
+        .first<UserRow>();
+      if (target && isSuperAdminUser(target, env)) {
+        return json({ error: 'Protected Super Admin accounts cannot be deleted.' }, 403);
+      }
       await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetId).run();
       await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(targetId).run();
+      if (target) {
+        await writeSecurityAuditLog(env, admin, 'delete_user', target.email);
+      }
       return json({ ok: true });
     }
 
@@ -1662,31 +1751,53 @@ Rules:
       return json({ ok: true, complaint: updated ? mapComplaint(updated) : null }, 200);
     }
 
-    // Admin Only: Portal domain, login URL configuration & system diagnostics
+    // Admin Only: Portal domain, login URL configuration, security toggles & D1 diagnostics
     if (path === '/admin/settings' && method === 'GET') {
       const user = await getAuthenticatedUser(request, env);
       if (!user) return json({ error: 'Authentication required.' }, 401);
       if (user.role !== 'admin') return json({ error: 'Admin access required.' }, 403);
 
-      const [{ results: settings }, usersCount, complaintsCount, historyCount] = await Promise.all([
-        env.DB.prepare('SELECT setting_key, setting_value, updated_at FROM portal_settings').all<{
-          setting_key: string;
-          setting_value: string;
-          updated_at: string;
-        }>(),
-        env.DB.prepare('SELECT COUNT(*) AS count FROM users').first<{ count: number }>(),
-        env.DB.prepare('SELECT COUNT(*) AS count FROM complaints').first<{ count: number }>(),
-        env.DB.prepare('SELECT COUNT(*) AS count FROM status_history').first<{ count: number }>(),
-      ]);
+      // Purge expired sessions automatically to keep D1 clean
+      await env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?')
+        .bind(new Date().toISOString())
+        .run()
+        .catch(() => undefined);
+
+      const [{ results: rawSettings }, usersCount, complaintsCount, historyCount, auditLogsRes] =
+        await Promise.all([
+          env.DB.prepare('SELECT setting_key, setting_value, updated_at FROM portal_settings').all<{
+            setting_key: string;
+            setting_value: string;
+            updated_at: string;
+          }>(),
+          env.DB.prepare('SELECT COUNT(*) AS count FROM users').first<{ count: number }>(),
+          env.DB.prepare('SELECT COUNT(*) AS count FROM complaints').first<{ count: number }>(),
+          env.DB.prepare('SELECT COUNT(*) AS count FROM status_history').first<{ count: number }>(),
+          env.DB.prepare(
+            'SELECT id, actor_email, action, target, created_at FROM security_audit_logs ORDER BY created_at DESC LIMIT 20'
+          )
+            .all<{ id: string; actor_email: string; action: string; target: string; created_at: string }>()
+            .catch(() => ({ results: [] })),
+        ]);
+
+      // Mask sensitive API key material in API responses
+      const hasDbElevenKey = rawSettings.some(
+        (s) => s.setting_key === 'elevenlabs_api_key' && s.setting_value.trim().length > 0
+      );
+      const settings = rawSettings.filter((s) => s.setting_key !== 'elevenlabs_api_key');
 
       return json({
         settings,
+        isSuperAdmin: isSuperAdminUser(user, env),
+        elevenLabsConfigured: Boolean(env.ELEVENLABS_API_KEY?.trim() || hasDbElevenKey),
         databaseConfirmed: true,
+        databaseQuota: '10 GB Cloudflare D1 Free Storage Plan',
         tables: {
           users: Number(usersCount?.count ?? 0),
           complaints: Number(complaintsCount?.count ?? 0),
           statusHistory: Number(historyCount?.count ?? 0),
         },
+        auditLogs: auditLogsRes.results,
       });
     }
 
@@ -1695,60 +1806,89 @@ Rules:
       if (!user) return json({ error: 'Authentication required.' }, 401);
       if (user.role !== 'admin') return json({ error: 'Admin access required.' }, 403);
 
+      const superAdmin = isSuperAdminUser(user, env);
       const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
       const now = new Date().toISOString();
+
+      const upsertSetting = async (key: string, val: string) => {
+        await env.DB.prepare(
+          `INSERT INTO portal_settings (setting_key, setting_value, updated_at)
+           VALUES (?, ?, ?)
+           ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at`
+        )
+          .bind(key, val, now)
+          .run();
+      };
 
       if (typeof body?.adminLoginPath === 'string') {
         let loginPath = body.adminLoginPath.trim();
         if (!loginPath.startsWith('/')) loginPath = `/${loginPath}`;
         loginPath = loginPath.replace(/\/+$/, '') || '/official-portal-access';
-        await env.DB.prepare(
-          `INSERT INTO portal_settings (setting_key, setting_value, updated_at)
-           VALUES ('admin_login_path', ?, ?)
-           ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at`
-        )
-          .bind(loginPath, now)
-          .run();
+        await upsertSetting('admin_login_path', loginPath);
+        await writeSecurityAuditLog(env, user, 'update_admin_path', loginPath);
       }
 
       if (typeof body?.adminDomain === 'string') {
         const domain = body.adminDomain.trim().toLowerCase();
-        await env.DB.prepare(
-          `INSERT INTO portal_settings (setting_key, setting_value, updated_at)
-           VALUES ('admin_domain', ?, ?)
-           ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at`
-        )
-          .bind(domain, now)
-          .run();
+        await upsertSetting('admin_domain', domain);
+        await writeSecurityAuditLog(env, user, 'update_admin_domain', domain);
       }
 
       if (typeof body?.googleClientId === 'string') {
         const gid = body.googleClientId.trim();
-        await env.DB.prepare(
-          `INSERT INTO portal_settings (setting_key, setting_value, updated_at)
-           VALUES ('google_client_id', ?, ?)
-           ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at`
-        )
-          .bind(gid, now)
-          .run();
+        await upsertSetting('google_client_id', gid);
+        await writeSecurityAuditLog(env, user, 'update_google_oauth', gid ? 'configured' : 'cleared');
       }
 
       if (typeof body?.elevenLabsVoiceId === 'string' && body.elevenLabsVoiceId.trim()) {
         const vid = body.elevenLabsVoiceId.trim();
-        await env.DB.prepare(
-          `INSERT INTO portal_settings (setting_key, setting_value, updated_at)
-           VALUES ('elevenlabs_voice_id', ?, ?)
-           ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at`
-        )
-          .bind(vid, now)
-          .run();
+        await upsertSetting('elevenlabs_voice_id', vid);
+        await writeSecurityAuditLog(env, user, 'update_voice_id', vid);
       }
 
-      const { results: settings } = await env.DB.prepare(
+      // Super Admin Exclusives: Toggle Demo Citizen/Admin accounts & manage ElevenLabs API Key
+      if (typeof body?.demoCitizenEnabled === 'boolean') {
+        if (!superAdmin) {
+          return json({ error: 'Only a Super Admin can enable or disable Demo Citizen access.' }, 403);
+        }
+        await upsertSetting('demo_citizen_enabled', body.demoCitizenEnabled ? 'true' : 'false');
+        await writeSecurityAuditLog(
+          env,
+          user,
+          'toggle_demo_citizen',
+          String(body.demoCitizenEnabled)
+        );
+      }
+
+      if (typeof body?.demoAdminEnabled === 'boolean') {
+        if (!superAdmin) {
+          return json({ error: 'Only a Super Admin can enable or disable Demo Admin access.' }, 403);
+        }
+        await upsertSetting('demo_admin_enabled', body.demoAdminEnabled ? 'true' : 'false');
+        await writeSecurityAuditLog(env, user, 'toggle_demo_admin', String(body.demoAdminEnabled));
+      }
+
+      if (typeof body?.elevenLabsApiKey === 'string') {
+        if (!superAdmin) {
+          return json({ error: 'Only a Super Admin can update the ElevenLabs API key.' }, 403);
+        }
+        await upsertSetting('elevenlabs_api_key', body.elevenLabsApiKey.trim());
+        await writeSecurityAuditLog(
+          env,
+          user,
+          'update_elevenlabs_key',
+          body.elevenLabsApiKey.trim() ? 'updated' : 'cleared'
+        );
+      }
+
+      const { results: rawSettings } = await env.DB.prepare(
         'SELECT setting_key, setting_value, updated_at FROM portal_settings'
       ).all<{ setting_key: string; setting_value: string; updated_at: string }>();
 
-      return json({ ok: true, settings });
+      return json({
+        ok: true,
+        settings: rawSettings.filter((s) => s.setting_key !== 'elevenlabs_api_key'),
+      });
     }
 
     return json({ error: `Not found: ${method} ${path}` }, 404);

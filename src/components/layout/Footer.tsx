@@ -1,8 +1,10 @@
 import { Link } from 'react-router-dom';
 import { Shield } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 
 export function Footer() {
+  const { user } = useAuth();
   const { t } = useLanguage();
 
   return (
@@ -33,36 +35,59 @@ export function Footer() {
             <ul className="mt-3 grid grid-cols-2 gap-2 text-sm">
               <li>
                 <Link
-                  to="/voice"
+                  to="/"
                   className="text-slate-600 dark:text-slate-400 hover:text-primary-700 dark:hover:text-primary-300"
                 >
-                  Voice Grievance
+                  Portal Intro
                 </Link>
               </li>
-              <li>
-                <Link
-                  to="/report"
-                  className="text-slate-600 dark:text-slate-400 hover:text-primary-700 dark:hover:text-primary-300"
-                >
-                  Written Form
-                </Link>
-              </li>
-              <li>
-                <Link
-                  to="/track"
-                  className="text-slate-600 dark:text-slate-400 hover:text-primary-700 dark:hover:text-primary-300"
-                >
-                  Track Status
-                </Link>
-              </li>
-              <li>
-                <Link
-                  to="/login"
-                  className="text-slate-600 dark:text-slate-400 hover:text-primary-700 dark:hover:text-primary-300"
-                >
-                  Citizen Sign In
-                </Link>
-              </li>
+              {user ? (
+                <>
+                  <li>
+                    <Link
+                      to="/voice"
+                      className="text-slate-600 dark:text-slate-400 hover:text-primary-700 dark:hover:text-primary-300"
+                    >
+                      Home (Voice)
+                    </Link>
+                  </li>
+                  <li>
+                    <Link
+                      to="/report"
+                      className="text-slate-600 dark:text-slate-400 hover:text-primary-700 dark:hover:text-primary-300"
+                    >
+                      Written Form
+                    </Link>
+                  </li>
+                  <li>
+                    <Link
+                      to="/track"
+                      className="text-slate-600 dark:text-slate-400 hover:text-primary-700 dark:hover:text-primary-300"
+                    >
+                      Track Status
+                    </Link>
+                  </li>
+                </>
+              ) : (
+                <>
+                  <li>
+                    <Link
+                      to="/login"
+                      className="text-slate-600 dark:text-slate-400 hover:text-primary-700 dark:hover:text-primary-300"
+                    >
+                      Citizen Sign In
+                    </Link>
+                  </li>
+                  <li>
+                    <Link
+                      to="/register"
+                      className="text-slate-600 dark:text-slate-400 hover:text-primary-700 dark:hover:text-primary-300"
+                    >
+                      Create Account
+                    </Link>
+                  </li>
+                </>
+              )}
             </ul>
           </div>
         </div>

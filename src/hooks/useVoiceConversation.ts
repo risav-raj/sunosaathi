@@ -53,8 +53,8 @@ export function useVoiceConversation(options: {
   }, []);
 
   const startConversation = useCallback(
-    (lang: Language) => {
-      getController().start(lang);
+    (lang: Language, userName?: string) => {
+      getController().start(lang, userName);
     },
     [getController]
   );

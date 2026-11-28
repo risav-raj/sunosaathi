@@ -13,6 +13,7 @@ import {
 import { clsx } from 'clsx';
 import { useAuth } from '../context/AuthContext';
 import { resolveAdminEntry } from '../services/aiService';
+import { fetchAuthConfig } from '../services/voiceApiService';
 import { AdminDashboard } from './AdminDashboard';
 import { OfficialDepartmentPage } from './OfficialDepartmentPage';
 import { GoogleSignInButton } from '../components/ui/GoogleSignInButton';
@@ -40,10 +41,11 @@ const DEPARTMENTS: Array<{ code: Exclude<DepartmentCode, 'all'>; label: string }
 export function AdminPortalGateway({ forceAdminHostCheck = false }: { forceAdminHostCheck?: boolean }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, userProfile, login, registerOfficial, logout, loading: authLoading } = useAuth();
+  const { user, userProfile, login, loginAsDemo, registerOfficial, logout, loading: authLoading } = useAuth();
 
   const [checking, setChecking] = useState(true);
   const [allowedEntry, setAllowedEntry] = useState(false);
+  const [demoAdminEnabled, setDemoAdminEnabled] = useState(false);
   const [mode, setMode] = useState<'signin' | 'register_official'>('signin');
 
   // Sign-In state
@@ -64,12 +66,16 @@ export function AdminPortalGateway({ forceAdminHostCheck = false }: { forceAdmin
     let active = true;
     const checkAccess = async () => {
       try {
-        const res = await resolveAdminEntry(location.pathname, window.location.hostname);
+        const [res, authCfg] = await Promise.all([
+          resolveAdminEntry(location.pathname, window.location.hostname),
+          fetchAuthConfig().catch(() => null),
+        ]);
         if (!active) return;
         const canOpenPortal = forceAdminHostCheck
           ? res.isAdminDomain
           : res.isAdminDomain || res.isAdminLoginRoute;
         setAllowedEntry(canOpenPortal);
+        setDemoAdminEnabled(Boolean(authCfg?.demoAdminEnabled));
       } catch {
         if (active) setAllowedEntry(false);
       } finally {
@@ -270,8 +276,29 @@ export function AdminPortalGateway({ forceAdminHostCheck = false }: { forceAdmin
               </Button>
             </form>
 
-            <div className="mt-4">
+            <div className="mt-4 space-y-3">
               <GoogleSignInButton onSuccess={() => navigate('/official')} text="signin_with" />
+              {demoAdminEnabled && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  fullWidth
+                  onClick={() => {
+                    void loginAsDemo('admin')
+                      .then(() => {
+                        toast('Demo Admin session active.', { variant: 'success' });
+                        navigate('/admin');
+                      })
+                      .catch((err) =>
+                        toast(err instanceof Error ? err.message : 'Demo admin disabled', {
+                          variant: 'error',
+                        })
+                      );
+                  }}
+                >
+                  Demo Admin Quick Sign-In
+                </Button>
+              )}
             </div>
           </>
         ) : (

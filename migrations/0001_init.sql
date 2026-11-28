@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_salt TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'citizen' CHECK (role IN ('citizen', 'official', 'admin')),
   department TEXT CHECK (department IS NULL OR department IN ('roads', 'electrical', 'water', 'sanitation', 'all')),
+  is_super_admin INTEGER NOT NULL DEFAULT 0,
   preferred_language TEXT NOT NULL DEFAULT 'en' CHECK (preferred_language IN ('en', 'hi', 'hinglish', 'bhojpuri', 'maithili')),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL

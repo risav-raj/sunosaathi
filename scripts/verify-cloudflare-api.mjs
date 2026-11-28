@@ -60,6 +60,17 @@ async function run() {
   assert.equal(aiCheck.json?.provider, undefined);
   console.log(`✓ Admin gateway guard & AI assist check passed (assisted=${aiCheck.json?.assisted})`);
 
+  const authCfg = await api('/api/auth/config');
+  assert.equal(authCfg.status, 200);
+  assert.equal(typeof authCfg.json?.elevenLabsEnabled, 'boolean');
+  if (!checkDemoAdmin) {
+    const blockedDemo = await api('/api/auth/demo', {
+      method: 'POST',
+      body: JSON.stringify({ role: 'admin' }),
+    });
+    assert.equal(blockedDemo.status, 403, 'Demo admin must stay locked in production by default');
+  }
+
   // 2. Register two independent citizens
   const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const regA = await api('/api/auth/register', {

@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Eye,
   EyeOff,
@@ -7,12 +7,12 @@ import {
   Mic,
   ArrowRight,
   ShieldCheck,
-  Search,
   UserCheck,
 } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { fetchAuthConfig } from '../services/voiceApiService';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Card } from '../components/ui/Card';
@@ -25,11 +25,33 @@ interface LoginForm {
 }
 
 export function LoginPage() {
-  const { user, userProfile, login, logout, loading: authLoading } = useAuth();
+  const { user, userProfile, login, loginAsDemo, logout, loading: authLoading } = useAuth();
   const { t } = useLanguage();
   const navigate = useNavigate();
+  const location = useLocation();
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [demoCitizenEnabled, setDemoCitizenEnabled] = useState(false);
+
+  const fromPath = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
+  const getPostLoginTarget = (role?: string) => {
+    if (role === 'admin') return '/admin';
+    if (role === 'official') return '/official';
+    if (fromPath && fromPath !== '/login' && fromPath !== '/register') return fromPath;
+    return '/voice';
+  };
+
+  useEffect(() => {
+    let active = true;
+    void fetchAuthConfig()
+      .then((cfg) => {
+        if (active) setDemoCitizenEnabled(Boolean(cfg.demoCitizenEnabled));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const {
     register,
@@ -44,7 +66,7 @@ export function LoginPage() {
     try {
       const profile = await login(data.email, data.password);
       toast(t('loginSuccess'), { variant: 'success' });
-      navigate(profile?.role === 'admin' ? '/admin' : '/dashboard');
+      navigate(getPostLoginTarget(profile?.role), { replace: true });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : t('loginFailed');
       setError(message);
@@ -107,13 +129,15 @@ export function LoginPage() {
                 <Button
                   type="button"
                   size="lg"
-                  onClick={() =>
-                    navigate(userProfile?.role === 'admin' ? '/admin' : '/dashboard')
-                  }
+                  onClick={() => navigate(getPostLoginTarget(userProfile?.role), { replace: true })}
                   icon={<ArrowRight className="h-4 w-4" />}
                   iconPosition="right"
                 >
-                  Open Dashboard
+                  {userProfile?.role === 'admin'
+                    ? 'Open Admin Console'
+                    : userProfile?.role === 'official'
+                      ? 'Open Department Desk'
+                      : 'Open Voice Home'}
                 </Button>
                 <Button type="button" variant="secondary" size="lg" onClick={() => void logout()}>
                   Switch Account
@@ -186,9 +210,36 @@ export function LoginPage() {
                 </Button>
               </form>
 
-              <GoogleSignInButton text="signin_with" onSuccess={() => navigate('/dashboard')} />
+              <GoogleSignInButton
+                text="signin_with"
+                onSuccess={() => navigate(getPostLoginTarget('citizen'), { replace: true })}
+              />
 
-              <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-sm">
+              {demoCitizenEnabled && (
+                <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    fullWidth
+                    onClick={() => {
+                      void loginAsDemo('citizen')
+                        .then((profile) => {
+                          toast('Demo Citizen session active.', { variant: 'success' });
+                          navigate(getPostLoginTarget(profile?.role), { replace: true });
+                        })
+                        .catch((err) =>
+                          toast(err instanceof Error ? err.message : 'Demo login disabled', {
+                            variant: 'error',
+                          })
+                        );
+                    }}
+                  >
+                    Demo Citizen Quick Sign-In
+                  </Button>
+                </div>
+              )}
+
+              <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-2 text-sm">
                 <p className="text-slate-600 dark:text-slate-300">
                   {t('noAccount')}{' '}
                   <Link
@@ -198,13 +249,9 @@ export function LoginPage() {
                     {t('register')}
                   </Link>
                 </p>
-                <Link
-                  to="/track"
-                  className="inline-flex items-center gap-1.5 text-primary-700 dark:text-primary-400 hover:underline font-medium"
-                >
-                  <Search className="h-4 w-4" />
-                  <span>Track Grievance</span>
-                </Link>
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  Register first if you are a new citizen
+                </span>
               </div>
             </>
           )}

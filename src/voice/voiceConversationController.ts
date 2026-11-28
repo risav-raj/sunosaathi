@@ -177,14 +177,21 @@ export class VoiceConversationController {
     this.onReadyToSubmit = callbacks.onReadyToSubmit;
   }
 
-  start(language: Language): void {
+  start(language: Language, userName?: string): void {
     this.step = 'problem_description';
     this.data = {
       preferredLanguage: language,
       confirmed: false,
     };
     this.messages = [];
-    const prompt = GREETINGS[language];
+    const firstName = userName?.trim().split(/\s+/)[0] || '';
+    const prompt = firstName
+      ? language === 'hi'
+        ? `नमस्ते ${firstName}! मैं सुनो साथी हूँ, आपका नागरिक शिकायत सहायक। माइक तैयार है — कृपया बताएं कि आपको क्या समस्या है?`
+        : language === 'hinglish'
+          ? `Namaste ${firstName}! Main Suno Saathi hoon, aapka civic assistant. Mic ready hai — kripya batayein aapko kya samasya hai?`
+          : `Namaste ${firstName}! Welcome to Suno Saathi, your civic grievance assistant. My microphone is ready — please tell me what issue you are facing.`
+      : GREETINGS[language];
     this.pushAssistant(prompt);
     this.emit(prompt);
   }
@@ -258,8 +265,11 @@ export class VoiceConversationController {
     this.data.complaintId = complaintId;
     this.step = 'completed';
     const prompt = `${CONFIRMATION_PROMPTS[this.data.preferredLanguage]}${complaintId}`;
+    const followUp =
+      'Thank you for helping. Knowing us, it will be fixed soon. The assistant will see the thing, the problem, and the assistant will solve it.';
     this.pushAssistant(prompt);
-    this.emit(prompt);
+    this.pushAssistant(followUp);
+    this.emit(`${prompt} ${followUp}`);
   }
 
   processInput(

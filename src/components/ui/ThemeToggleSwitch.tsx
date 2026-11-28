@@ -1,12 +1,48 @@
-import { Sun, Moon } from 'lucide-react';
+import { Sun, Moon, Palette } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useTheme } from '../../context/ThemeContext';
 
-export function ThemeToggleSwitch({ showLabel = false }: { showLabel?: boolean }) {
-  const { isDark, toggleTheme } = useTheme();
+export function ThemeToggleSwitch({
+  showLabel = false,
+  showStylePicker = false,
+}: {
+  showLabel?: boolean;
+  showStylePicker?: boolean;
+}) {
+  const { isDark, toggleTheme, styleTheme, setStyleTheme, styleThemes } = useTheme();
 
   return (
-    <div className="inline-flex items-center gap-2">
+    <div className="inline-flex flex-wrap items-center gap-2.5">
+      {showStylePicker && (
+        <div
+          className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-900/90 px-2 py-1"
+          role="group"
+          aria-label="Style theme"
+        >
+          <Palette className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400 ml-0.5" aria-hidden="true" />
+          {styleThemes.map((item) => {
+            const active = styleTheme === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setStyleTheme(item.id)}
+                title={item.label}
+                aria-label={`Use ${item.label} theme`}
+                aria-pressed={active}
+                className={clsx(
+                  'h-4 w-4 rounded-full transition-transform focus:outline-none',
+                  active
+                    ? 'scale-110 ring-2 ring-offset-2 ring-slate-700 dark:ring-white dark:ring-offset-slate-900'
+                    : 'opacity-75 hover:opacity-100 hover:scale-105'
+                )}
+                style={{ backgroundColor: item.swatch }}
+              />
+            );
+          })}
+        </div>
+      )}
+
       {showLabel && (
         <span className="text-xs font-medium text-gray-700 dark:text-slate-300">
           {isDark ? 'Dark Mode' : 'Light Mode'}

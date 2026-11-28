@@ -68,21 +68,21 @@ export function VoiceAssistantPage() {
     setLanguage,
     supportedLanguages,
   } = useLanguage();
-  const { user, login, register: registerAccount } = useAuth();
+  const { user, userProfile, login } = useAuth();
   const navigate = useNavigate();
 
   const [voiceMode, setVoiceMode] = useState<VoiceMode>(() =>
     isSpeechRecognitionSupported() ? 'voice' : 'text'
   );
   const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(true);
+  const [autoMicEnabled, setAutoMicEnabled] = useState(true);
+  const [sessionActivated, setSessionActivated] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   // Chat history is hidden by default and separated from the Live Voice Session
   const [showChatHistory, setShowChatHistory] = useState(false);
   const [aiThinking, setAiThinking] = useState(false);
 
   const [showAuthModal, setShowAuthModal] = useState(false);
-  const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
-  const [authName, setAuthName] = useState('');
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [authError, setAuthError] = useState('');
@@ -110,6 +110,11 @@ export function VoiceAssistantPage() {
     isSpeaking,
     isPaused,
     ttsSupported,
+    elevenLabsReady,
+    elevenLabsVoices,
+    elevenLabsVoiceId,
+    setElevenLabsVoiceId,
+    voiceEngine,
     availableVoices,
     selectedVoice,
     setSelectedVoice,
@@ -120,14 +125,45 @@ export function VoiceAssistantPage() {
     availability,
   } = useTextToSpeech(currentLanguage);
 
+  const autoMicTimerRef = useRef<number | null>(null);
+  const autoStartListeningRef = useRef<(lang: Language) => void>(() => {});
+  const activeStepRef = useRef<ConversationStepId>('problem_description');
+  const currentLanguageRef = useRef<Language>(currentLanguage);
+
+  useEffect(() => {
+    currentLanguageRef.current = currentLanguage;
+  }, [currentLanguage]);
+
+  const clearAutoMicTimer = useCallback(() => {
+    if (autoMicTimerRef.current !== null) {
+      window.clearTimeout(autoMicTimerRef.current);
+      autoMicTimerRef.current = null;
+    }
+  }, []);
+
   const handleAssistantSpeak = useCallback(
     async (text: string) => {
+      clearAutoMicTimer();
       if (!voiceOutputEnabled || voiceMode !== 'voice' || !hasUserGestureRef.current) {
         return;
       }
-      await speak({ text, lang: currentLanguage });
+      const activeLang = currentLanguageRef.current;
+      await speak({
+        text,
+        lang: activeLang,
+        onEnd: () => {
+          const currentStep = activeStepRef.current;
+          const interactiveStep =
+            currentStep !== 'completed' && currentStep !== 'cancelled';
+          if (autoMicEnabled && interactiveStep && hasUserGestureRef.current) {
+            autoMicTimerRef.current = window.setTimeout(() => {
+              autoStartListeningRef.current(currentLanguageRef.current);
+            }, 350);
+          }
+        },
+      });
     },
-    [voiceOutputEnabled, voiceMode, speak, currentLanguage]
+    [voiceOutputEnabled, voiceMode, speak, autoMicEnabled, clearAutoMicTimer]
   );
 
   const completeIdRef = useRef<(id: string) => void>(() => {});
@@ -241,18 +277,20 @@ export function VoiceAssistantPage() {
       const cleaned = rawText.trim();
       if (!cleaned || isSubmitting) return;
 
-      if (autoDetect) {
-        predictLanguage(cleaned);
-      }
+      const detectedLocalLang = autoDetect
+        ? predictLanguage(cleaned)
+        : currentLanguageRef.current;
+      currentLanguageRef.current = detectedLocalLang;
+      setControllerLang(detectedLocalLang);
 
-      let aiOverride:
-        | {
-            detectedLanguage?: Language;
-            category?: ComplaintCategory | null;
-            locationHint?: string | null;
-            reply?: string;
-          }
-        | undefined;
+      let aiOverride: {
+        detectedLanguage?: Language;
+        category?: ComplaintCategory | null;
+        locationHint?: string | null;
+        reply?: string;
+      } = {
+        detectedLanguage: detectedLocalLang,
+      };
 
       if (step !== 'photo' && step !== 'summary' && step !== 'completed') {
         setAiThinking(true);
@@ -260,21 +298,23 @@ export function VoiceAssistantPage() {
           const aiRes = await queryAiAssistant({
             message: cleaned,
             step,
-            language: autoDetect ? 'auto' : currentLanguage,
+            language: autoDetect ? 'auto' : detectedLocalLang,
           });
           if (aiRes.assisted) {
+            const finalLang = autoDetect
+              ? aiRes.detectedLanguage || detectedLocalLang
+              : detectedLocalLang;
+            currentLanguageRef.current = finalLang;
+            setControllerLang(finalLang);
             aiOverride = {
-              detectedLanguage: autoDetect ? aiRes.detectedLanguage : currentLanguage,
+              detectedLanguage: finalLang,
               category: aiRes.category,
               locationHint: aiRes.locationHint,
               reply: aiRes.reply,
             };
-            if (autoDetect && aiRes.detectedLanguage) {
-              predictLanguage(cleaned);
-            }
           }
         } catch {
-          // Graceful fallback
+          // Graceful fallback with local detected language
         } finally {
           setAiThinking(false);
         }
@@ -285,7 +325,7 @@ export function VoiceAssistantPage() {
         fileInputRef.current?.click();
       }
     },
-    [autoDetect, currentLanguage, isSubmitting, predictLanguage, sendInput, step]
+    [autoDetect, isSubmitting, predictLanguage, sendInput, setControllerLang, step]
   );
 
   const {
@@ -303,6 +343,22 @@ export function VoiceAssistantPage() {
   });
 
   useEffect(() => {
+    activeStepRef.current = step;
+  }, [step]);
+
+  useEffect(() => {
+    autoStartListeningRef.current = (lang: Language) => {
+      if (sttSupported && !isSubmitting && !isListening) {
+        startListening(lang);
+      }
+    };
+  }, [sttSupported, isSubmitting, isListening, startListening]);
+
+  useEffect(() => {
+    return () => clearAutoMicTimer();
+  }, [clearAutoMicTimer]);
+
+  useEffect(() => {
     if (isSpeaking && isListening) {
       abortListening();
     }
@@ -311,15 +367,29 @@ export function VoiceAssistantPage() {
   useEffect(() => {
     if (!hasStartedRef.current) {
       hasStartedRef.current = true;
-      startConversation(currentLanguage);
+      startConversation(currentLanguage, userProfile?.name);
     } else {
       setControllerLang(currentLanguage);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentLanguage]);
+  }, [currentLanguage, userProfile?.name]);
+
+  const handleBeginInteractiveVoice = useCallback(() => {
+    hasUserGestureRef.current = true;
+    setSessionActivated(true);
+    const greeting =
+      [...messages].reverse().find((m) => m.role === 'assistant')?.content || '';
+    if (greeting) {
+      void handleAssistantSpeak(greeting);
+    } else if (sttSupported) {
+      startListening(currentLanguage);
+    }
+  }, [messages, handleAssistantSpeak, sttSupported, startListening, currentLanguage]);
 
   const handleMicToggle = () => {
+    clearAutoMicTimer();
     hasUserGestureRef.current = true;
+    setSessionActivated(true);
     if (!sttSupported) {
       toast(t('sttNotSupported'), { variant: 'warning' });
       setVoiceMode('text');
@@ -400,11 +470,12 @@ export function VoiceAssistantPage() {
   };
 
   const handleReset = () => {
+    clearAutoMicTimer();
     hasUserGestureRef.current = true;
     stopTTS();
     abortListening();
     setStorageNote('');
-    startConversation(currentLanguage);
+    startConversation(currentLanguage, userProfile?.name);
   };
 
   const handleInlineAuth = async (e: React.FormEvent) => {
@@ -412,11 +483,7 @@ export function VoiceAssistantPage() {
     setAuthError('');
     setAuthSubmitting(true);
     try {
-      if (authTab === 'login') {
-        await login(authEmail, authPassword);
-      } else {
-        await registerAccount(authEmail, authPassword, authName || 'Citizen', currentLanguage);
-      }
+      await login(authEmail, authPassword);
       toast('Signed in! Submitting your complaint...', { variant: 'success' });
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Authentication failed');
@@ -558,9 +625,21 @@ export function VoiceAssistantPage() {
           </div>
         )}
 
-        {/* Large Accessible Live Mic Control */}
+        {/* Large Accessible Live Mic Control & Hands-Free Auto-Mic */}
         {voiceMode === 'voice' && step !== 'summary' && step !== 'completed' && (
           <div className="flex flex-col items-center gap-3 py-2">
+            {!sessionActivated && !isListening && !isSpeaking ? (
+              <Button
+                type="button"
+                size="lg"
+                onClick={handleBeginInteractiveVoice}
+                icon={<Mic className="h-5 w-5" />}
+                className="shadow-md"
+              >
+                Start Voice Assistant &amp; Auto-Mic
+              </Button>
+            ) : null}
+
             <button
               type="button"
               onClick={handleMicToggle}
@@ -590,6 +669,22 @@ export function VoiceAssistantPage() {
                     ? t('speaking')
                     : t('startListening')}
             </p>
+
+            <button
+              type="button"
+              onClick={() => {
+                hasUserGestureRef.current = true;
+                setAutoMicEnabled((v) => !v);
+              }}
+              className={clsx(
+                'text-xs font-medium px-3 py-1 rounded-full border transition-colors',
+                autoMicEnabled
+                  ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+              )}
+            >
+              {autoMicEnabled ? 'Auto-Mic: Active (Turns on after replies)' : 'Auto-Mic: Manual'}
+            </button>
 
             {(isListening || isSpeaking) && (
               <div className="flex items-center gap-1.5 h-8">
@@ -759,6 +854,39 @@ export function VoiceAssistantPage() {
           </div>
         )}
 
+        {step === 'completed' && (
+          <div className="max-w-xl mx-auto p-5 rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 text-left space-y-3 animate-fade-up">
+            <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-300 font-semibold text-sm">
+              <CheckCircle className="h-5 w-5 shrink-0" />
+              <span>Assistant Follow-up</span>
+            </div>
+            <p className="text-sm text-slate-800 dark:text-slate-100 leading-relaxed">
+              Thank you for helping. Knowing us, it will be fixed soon. The assistant will see the
+              thing, the problem, and the assistant will solve it.
+            </p>
+            <div className="flex flex-wrap gap-2.5 pt-1">
+              {generatedId && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => navigate(`/complaint/track/${generatedId}`)}
+                >
+                  {t('trackComplaint')}
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={handleReset}
+                icon={<RotateCcw className="h-4 w-4" />}
+              >
+                Lodge Another Grievance
+              </Button>
+            </div>
+          </div>
+        )}
+
         {/* Text Mode Fallback Input (shown only in Text Mode or when STT unsupported) */}
         {(voiceMode === 'text' || !sttSupported) && step !== 'summary' && step !== 'completed' && (
           <form onSubmit={handleTextSubmit} className="flex gap-2 max-w-lg mx-auto pt-2">
@@ -897,7 +1025,7 @@ export function VoiceAssistantPage() {
                 Toggle between Light and Dark mode
               </p>
             </div>
-            <ThemeToggleSwitch showLabel />
+            <ThemeToggleSwitch showLabel showStylePicker />
           </div>
 
           {/* Language Selector (Automatic Prediction Default) */}
@@ -971,15 +1099,23 @@ export function VoiceAssistantPage() {
             </div>
           </div>
 
-          {/* Voice Audio Toggle & Chat Visibility */}
-          <div className="grid grid-cols-2 gap-3">
+          {/* Voice Audio Toggle, Auto-Mic & Chat Visibility */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <Button
               type="button"
               size="sm"
               variant={voiceOutputEnabled ? 'primary' : 'secondary'}
               onClick={() => setVoiceOutputEnabled((v) => !v)}
             >
-              {voiceOutputEnabled ? 'Assistant Audio: On' : 'Assistant Audio: Muted'}
+              {voiceOutputEnabled ? 'Audio: On' : 'Audio: Muted'}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={autoMicEnabled ? 'primary' : 'secondary'}
+              onClick={() => setAutoMicEnabled((v) => !v)}
+            >
+              {autoMicEnabled ? 'Auto-Mic: On' : 'Auto-Mic: Off'}
             </Button>
             <Button
               type="button"
@@ -987,30 +1123,74 @@ export function VoiceAssistantPage() {
               variant={showChatHistory ? 'primary' : 'secondary'}
               onClick={() => setShowChatHistory((v) => !v)}
             >
-              {showChatHistory ? 'Chat History: Visible' : 'Chat History: Hidden'}
+              {showChatHistory ? 'Chat: Visible' : 'Chat: Hidden'}
             </Button>
           </div>
 
-          {/* TTS Voice Selection */}
+          {/* Unified Assistant Voice Selection (ElevenLabs Soft Voices + Browser Voices with live test) */}
           <div>
             <label className="block font-medium text-gray-700 dark:text-slate-300 mb-1.5">
               {t('ttsVoice')}
             </label>
             <select
-              value={selectedVoice?.name || ''}
+              value={
+                voiceEngine === 'browser' && selectedVoice
+                  ? `sys:${selectedVoice.name}`
+                  : elevenLabsReady
+                    ? `el:${elevenLabsVoiceId}`
+                    : selectedVoice
+                      ? `sys:${selectedVoice.name}`
+                      : ''
+              }
               onChange={(e) => {
-                const v = availableVoices.find((item) => item.name === e.target.value) || null;
-                setSelectedVoice(v);
+                hasUserGestureRef.current = true;
+                const val = e.target.value;
+                if (val.startsWith('el:')) {
+                  const id = val.slice(3);
+                  setSelectedVoice(null);
+                  setElevenLabsVoiceId(id);
+                } else if (val.startsWith('sys:')) {
+                  const vName = val.slice(4);
+                  const found = availableVoices.find((item) => item.name === vName) || null;
+                  setSelectedVoice(found);
+                } else {
+                  setSelectedVoice(null);
+                }
+                const sample =
+                  currentLanguage === 'hi'
+                    ? 'नमस्ते, मैं सुनो साथी हूँ, आपका सहायक।'
+                    : 'Namaste, I am Suno Saathi, your civic assistant.';
+                window.setTimeout(() => {
+                  void speak({ text: sample, lang: currentLanguage });
+                }, 40);
               }}
               className="w-full px-3 py-2 border border-gray-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100"
             >
               <option value="">{t('autoSelect')}</option>
-              {availableVoices.map((voice) => (
-                <option key={`${voice.name}-${voice.lang}`} value={voice.name}>
-                  {voice.name} ({voice.lang})
-                </option>
-              ))}
+              {elevenLabsReady && (
+                <optgroup label="ElevenLabs Soft Voices">
+                  {elevenLabsVoices.map((v) => (
+                    <option key={v.id} value={`el:${v.id}`}>
+                      {v.label} — {v.tone}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {availableVoices.length > 0 && (
+                <optgroup label="Device System Voices">
+                  {availableVoices.map((voice) => (
+                    <option key={`${voice.name}-${voice.lang}`} value={`sys:${voice.name}`}>
+                      {voice.name} ({voice.lang})
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
+            <p className="text-[11px] text-gray-500 dark:text-slate-400 mt-1">
+              {elevenLabsReady
+                ? 'Changing a voice plays a live preview immediately.'
+                : 'Select a system voice to switch playback and hear a live preview.'}
+            </p>
           </div>
 
           <div>
@@ -1072,38 +1252,11 @@ export function VoiceAssistantPage() {
       >
         <div className="space-y-4">
           <p className="text-sm text-slate-600 dark:text-slate-300">
-            Your grievance details are ready. Sign in or create a free citizen account to register
-            your complaint and receive a tracking reference number.
+            Your grievance details are ready. Sign in to register your complaint and receive a
+            tracking reference number.
           </p>
 
           <GoogleSignInButton text="continue_with" onSuccess={() => setShowAuthModal(false)} />
-
-          <div className="flex border-b border-slate-200 dark:border-slate-800 text-sm font-medium">
-            <button
-              type="button"
-              onClick={() => setAuthTab('login')}
-              className={clsx(
-                'flex-1 py-2 border-b-2',
-                authTab === 'login'
-                  ? 'border-primary-600 text-primary-700 dark:text-primary-400'
-                  : 'border-transparent text-gray-500 dark:text-slate-400'
-              )}
-            >
-              {t('login')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setAuthTab('register')}
-              className={clsx(
-                'flex-1 py-2 border-b-2',
-                authTab === 'register'
-                  ? 'border-primary-600 text-primary-700 dark:text-primary-400'
-                  : 'border-transparent text-gray-500 dark:text-slate-400'
-              )}
-            >
-              {t('register')}
-            </button>
-          </div>
 
           {authError && (
             <div className="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
@@ -1112,14 +1265,6 @@ export function VoiceAssistantPage() {
           )}
 
           <form onSubmit={handleInlineAuth} className="space-y-3">
-            {authTab === 'register' && (
-              <Input
-                label={t('fullName')}
-                value={authName}
-                onChange={(e) => setAuthName(e.target.value)}
-                required
-              />
-            )}
             <Input
               label={t('email')}
               type="email"
@@ -1136,7 +1281,7 @@ export function VoiceAssistantPage() {
               minLength={6}
             />
             <Button type="submit" fullWidth loading={authSubmitting}>
-              {authTab === 'login' ? 'Sign In & Submit Complaint' : 'Register & Submit Complaint'}
+              Sign In &amp; Submit Complaint
             </Button>
           </form>
         </div>
@@ -1157,6 +1302,10 @@ export function VoiceAssistantPage() {
           <p className="text-sm text-gray-600 dark:text-slate-300">{t('yourComplaintIdIs')}</p>
           <div className="px-4 py-3 bg-primary-50 dark:bg-slate-800 border border-primary-200 dark:border-slate-700 rounded-xl font-mono text-2xl font-bold text-primary-700 dark:text-primary-300">
             {generatedId}
+          </div>
+          <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-left text-xs sm:text-sm text-emerald-950 dark:text-emerald-100 leading-relaxed">
+            Thank you for helping. Knowing us, it will be fixed soon. The assistant will see the
+            thing, the problem, and the assistant will solve it.
           </div>
           {storageNote && (
             <p className="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/60 p-2 rounded-lg">

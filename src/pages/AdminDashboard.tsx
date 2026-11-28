@@ -19,10 +19,14 @@ import {
   Pencil,
   Eye,
   SlidersHorizontal,
+  ShieldCheck,
+  Lock,
+  KeyRound,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
+import { ELEVENLABS_SOFT_VOICES } from '../services/voiceApiService';
 import {
   fetchAdminPortalSettings,
   updateAdminPortalSettings,
@@ -139,9 +143,14 @@ export function AdminDashboard() {
   const [cfgDomain, setCfgDomain] = useState('sunosaathi-admin.pages.dev');
   const [cfgGoogleClientId, setCfgGoogleClientId] = useState('');
   const [cfgElevenVoiceId, setCfgElevenVoiceId] = useState('EXAVITQu4vr4xnSDxMaL');
+  const [cfgElevenApiKey, setCfgElevenApiKey] = useState('');
+  const [demoCitizenEnabled, setDemoCitizenEnabled] = useState(false);
+  const [demoAdminEnabled, setDemoAdminEnabled] = useState(false);
+  const [togglingDemo, setTogglingDemo] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
 
   const isAdmin = !!user && userProfile?.role === 'admin';
+  const isSuperAdmin = Boolean(portalMeta?.isSuperAdmin || userProfile?.isSuperAdmin);
 
   const loadData = useCallback(async () => {
     if (!isAdmin) return;
@@ -161,10 +170,14 @@ export function AdminDashboard() {
         const domRow = meta.settings.find((s) => s.setting_key === 'admin_domain');
         const gidRow = meta.settings.find((s) => s.setting_key === 'google_client_id');
         const vidRow = meta.settings.find((s) => s.setting_key === 'elevenlabs_voice_id');
+        const dcRow = meta.settings.find((s) => s.setting_key === 'demo_citizen_enabled');
+        const daRow = meta.settings.find((s) => s.setting_key === 'demo_admin_enabled');
         if (pathRow) setCfgLoginPath(pathRow.setting_value);
         if (domRow) setCfgDomain(domRow.setting_value);
         if (gidRow) setCfgGoogleClientId(gidRow.setting_value);
         if (vidRow) setCfgElevenVoiceId(vidRow.setting_value);
+        setDemoCitizenEnabled(dcRow?.setting_value === 'true');
+        setDemoAdminEnabled(daRow?.setting_value === 'true');
       }
     } catch (error) {
       console.error('Failed to load admin data:', error);
@@ -698,8 +711,16 @@ export function AdminDashboard() {
                     filteredUsers.map((u) => (
                       <tr key={u.uid} className="hover:bg-gray-50 dark:hover:bg-slate-800/40">
                         <td className="px-4 py-3">
-                          <div className="font-semibold text-sm text-slate-900 dark:text-white">
-                            {u.name}
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-sm text-slate-900 dark:text-white">
+                              {u.name}
+                            </span>
+                            {u.isSuperAdmin && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                                <ShieldCheck className="h-3 w-3" />
+                                Super Admin
+                              </span>
+                            )}
                           </div>
                           <div className="text-xs text-slate-500 dark:text-slate-400">{u.email}</div>
                         </td>
@@ -735,7 +756,7 @@ export function AdminDashboard() {
                             >
                               Edit Settings
                             </Button>
-                            {u.uid !== user?.uid && (
+                            {u.uid !== user?.uid && !u.isSuperAdmin && (
                               <Button
                                 variant="danger"
                                 size="sm"
@@ -757,97 +778,275 @@ export function AdminDashboard() {
         </Card>
       )}
 
-      {/* TAB 3: PORTAL & CLOUDFLARE GOOGLE OAUTH SETTINGS */}
+      {/* TAB 3: SUPER ADMIN SECURITY, DEMO TOGGLES & CLOUDFLARE D1 SETTINGS */}
       {activeTab === 'settings' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <Card padding="lg">
-            <h2 className="text-lg font-bold text-slate-900 dark:text-white mb-1">
-              Portal Access &amp; Authentication
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mb-5">
-              Changes are stored in Cloudflare D1 (`portal_settings`) and take effect immediately.
-            </p>
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                setSavingSettings(true);
-                try {
-                  const res = await updateAdminPortalSettings({
-                    adminLoginPath: cfgLoginPath,
-                    adminDomain: cfgDomain,
-                    googleClientId: cfgGoogleClientId,
-                    elevenLabsVoiceId: cfgElevenVoiceId,
-                  });
-                  setPortalMeta((prev) => (prev ? { ...prev, settings: res.settings } : null));
-                  toast('Portal settings saved to Cloudflare D1.', { variant: 'success' });
-                } catch (err) {
-                  toast(err instanceof Error ? err.message : 'Failed to save configuration', {
-                    variant: 'error',
-                  });
-                } finally {
-                  setSavingSettings(false);
-                }
-              }}
-              className="space-y-4 text-sm"
-            >
-              <Input
-                label="Hidden Official/Admin Login Path"
-                required
-                value={cfgLoginPath}
-                onChange={(e) => setCfgLoginPath(e.target.value)}
-                placeholder="/official-portal-access"
-              />
-              <Input
-                label="Dedicated Official/Admin Domain"
-                value={cfgDomain}
-                onChange={(e) => setCfgDomain(e.target.value)}
-                placeholder="sunosaathi-admin.pages.dev"
-              />
-              <Input
-                label="Google OAuth Client ID (Cloudflare Google SSO)"
-                value={cfgGoogleClientId}
-                onChange={(e) => setCfgGoogleClientId(e.target.value)}
-                placeholder="xxxx.apps.googleusercontent.com"
-              />
-              <Input
-                label="ElevenLabs Soft Voice ID"
-                value={cfgElevenVoiceId}
-                onChange={(e) => setCfgElevenVoiceId(e.target.value)}
-                placeholder="EXAVITQu4vr4xnSDxMaL"
-              />
-              <Button type="submit" loading={savingSettings}>
-                Save Configuration to Cloudflare D1
-              </Button>
-            </form>
+        <div className="space-y-6">
+          {/* Super Admin Exclusive Demo Access Controls */}
+          <Card padding="lg" className="border-slate-200 dark:border-slate-800">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 mb-1">
+                  <ShieldCheck className="h-4 w-4" />
+                  <span>Super Admin Authority Controls</span>
+                </div>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                  Demo Citizen &amp; Demo Admin Switchboard
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Control public availability of demo accounts on Cloudflare Pages. Disabled by default for public launch.
+                </p>
+              </div>
+              {!isSuperAdmin && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  <Lock className="h-3.5 w-3.5" />
+                  Super Admin Only
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800">
+                <div>
+                  <p className="font-semibold text-sm text-slate-900 dark:text-white">
+                    Demo Citizen Quick Account
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Allows instant Demo Citizen sign-in on `/login`
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={demoCitizenEnabled}
+                  disabled={!isSuperAdmin || togglingDemo}
+                  onClick={async () => {
+                    setTogglingDemo(true);
+                    try {
+                      const next = !demoCitizenEnabled;
+                      await updateAdminPortalSettings({ demoCitizenEnabled: next });
+                      setDemoCitizenEnabled(next);
+                      toast(
+                        next ? 'Demo Citizen account ENABLED.' : 'Demo Citizen account DISABLED.',
+                        { variant: 'success' }
+                      );
+                      await loadData();
+                    } catch (err) {
+                      toast(err instanceof Error ? err.message : 'Toggle failed', {
+                        variant: 'error',
+                      });
+                    } finally {
+                      setTogglingDemo(false);
+                    }
+                  }}
+                  className={clsx(
+                    'relative inline-flex h-7 w-12 shrink-0 rounded-full border-2 border-transparent transition-colors focus:outline-none disabled:opacity-40',
+                    demoCitizenEnabled ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                  )}
+                >
+                  <span
+                    className={clsx(
+                      'inline-block h-6 w-6 transform rounded-full bg-white shadow transition-transform',
+                      demoCitizenEnabled ? 'translate-x-5' : 'translate-x-0'
+                    )}
+                  />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800">
+                <div>
+                  <p className="font-semibold text-sm text-slate-900 dark:text-white">
+                    Demo Admin Quick Account
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Allows Demo Admin testing inside the separated portal
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={demoAdminEnabled}
+                  disabled={!isSuperAdmin || togglingDemo}
+                  onClick={async () => {
+                    setTogglingDemo(true);
+                    try {
+                      const next = !demoAdminEnabled;
+                      await updateAdminPortalSettings({ demoAdminEnabled: next });
+                      setDemoAdminEnabled(next);
+                      toast(next ? 'Demo Admin account ENABLED.' : 'Demo Admin account DISABLED.', {
+                        variant: 'success',
+                      });
+                      await loadData();
+                    } catch (err) {
+                      toast(err instanceof Error ? err.message : 'Toggle failed', {
+                        variant: 'error',
+                      });
+                    } finally {
+                      setTogglingDemo(false);
+                    }
+                  }}
+                  className={clsx(
+                    'relative inline-flex h-7 w-12 shrink-0 rounded-full border-2 border-transparent transition-colors focus:outline-none disabled:opacity-40',
+                    demoAdminEnabled ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                  )}
+                >
+                  <span
+                    className={clsx(
+                      'inline-block h-6 w-6 transform rounded-full bg-white shadow transition-transform',
+                      demoAdminEnabled ? 'translate-x-5' : 'translate-x-0'
+                    )}
+                  />
+                </button>
+              </div>
+            </div>
           </Card>
 
-          <Card padding="lg" className="space-y-4">
-            <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-              Retention &amp; Cloudflare SSO Summary
-            </h2>
-            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/70 text-xs text-slate-700 dark:text-slate-300 space-y-2">
-              <p className="font-semibold text-slate-900 dark:text-white">
-                Automatic 30-Day Report Cleanup
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <Card padding="lg">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white mb-1">
+                Portal Access, Google SSO &amp; ElevenLabs Voice
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mb-5">
+                Stored securely in Cloudflare D1 (`portal_settings`). Sensitive API keys never appear on GitHub or public APIs.
               </p>
-              <p>
-                Marking any complaint as <strong>Resolved</strong> immediately clears its attached
-                photo (`photo_url = NULL`) and sets a 30-day purge timestamp. After 30 days—or
-                immediately when an Official clicks <strong>Mark Solved &amp; Wipe</strong> or
-                Admin clicks <strong>Delete Report</strong>—the complaint list entry, photo, status
-                history, and notifications are permanently wiped.
-              </p>
-            </div>
-            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/70 text-xs text-slate-700 dark:text-slate-300 space-y-2">
-              <p className="font-semibold text-slate-900 dark:text-white">
-                Cloudflare Google Authentication
-              </p>
-              <p>
-                Supports server-side OAuth (`/api/auth/google/start` &amp; `/api/auth/google/callback`)
-                with `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`, plus Cloudflare Zero Trust Access
-                email identity (`Cf-Access-Authenticated-User-Email`).
-              </p>
-            </div>
-          </Card>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setSavingSettings(true);
+                  try {
+                    const res = await updateAdminPortalSettings({
+                      adminLoginPath: cfgLoginPath,
+                      adminDomain: cfgDomain,
+                      googleClientId: cfgGoogleClientId,
+                      elevenLabsVoiceId: cfgElevenVoiceId,
+                      ...(isSuperAdmin && cfgElevenApiKey.trim()
+                        ? { elevenLabsApiKey: cfgElevenApiKey.trim() }
+                        : {}),
+                    });
+                    setPortalMeta((prev) => (prev ? { ...prev, settings: res.settings } : null));
+                    setCfgElevenApiKey('');
+                    toast('Portal configuration saved to Cloudflare D1.', { variant: 'success' });
+                    await loadData();
+                  } catch (err) {
+                    toast(err instanceof Error ? err.message : 'Failed to save configuration', {
+                      variant: 'error',
+                    });
+                  } finally {
+                    setSavingSettings(false);
+                  }
+                }}
+                className="space-y-4 text-sm"
+              >
+                <Input
+                  label="Hidden Official/Admin Login Path"
+                  required
+                  value={cfgLoginPath}
+                  onChange={(e) => setCfgLoginPath(e.target.value)}
+                  placeholder="/official-portal-access"
+                />
+                <Input
+                  label="Dedicated Official/Admin Domain"
+                  value={cfgDomain}
+                  onChange={(e) => setCfgDomain(e.target.value)}
+                  placeholder="sunosaathi-admin.pages.dev"
+                />
+                <Input
+                  label="Google OAuth Client ID (Cloudflare Google SSO)"
+                  value={cfgGoogleClientId}
+                  onChange={(e) => setCfgGoogleClientId(e.target.value)}
+                  placeholder="xxxx.apps.googleusercontent.com"
+                />
+                <div>
+                  <label className="block font-medium text-gray-700 dark:text-slate-300 mb-1.5">
+                    Default ElevenLabs Soft Voice
+                  </label>
+                  <select
+                    value={cfgElevenVoiceId}
+                    onChange={(e) => setCfgElevenVoiceId(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-gray-900 dark:text-white"
+                  >
+                    {ELEVENLABS_SOFT_VOICES.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label} — {v.tone} ({v.id})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {isSuperAdmin && (
+                  <Input
+                    label={`ElevenLabs API Key ${portalMeta?.elevenLabsConfigured ? '(Configured ✓ — enter new key to replace)' : '(Not Set)'}`}
+                    type="password"
+                    value={cfgElevenApiKey}
+                    onChange={(e) => setCfgElevenApiKey(e.target.value)}
+                    placeholder="sk_... (stored privately in D1 / Cloudflare)"
+                    icon={<KeyRound className="h-4 w-4" />}
+                  />
+                )}
+
+                <Button type="submit" loading={savingSettings}>
+                  Save Configuration to Cloudflare D1
+                </Button>
+              </form>
+            </Card>
+
+            <Card padding="lg" className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                  Cloudflare D1 Security &amp; Audit Feed
+                </h2>
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                  {portalMeta?.databaseQuota || '10 GB Cloudflare D1 Free Storage Plan'}
+                </span>
+              </div>
+
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/70 text-xs text-slate-700 dark:text-slate-300 space-y-1.5">
+                <p className="font-semibold text-slate-900 dark:text-white">
+                  Private Database Isolation &amp; Storage Hygiene
+                </p>
+                <p>
+                  D1 is reachable strictly inside signed Cloudflare Pages Functions (`users:{' '}
+                  {portalMeta?.tables.users ?? 0}`, `complaints: {portalMeta?.tables.complaints ?? 0}`,
+                  `audit_trail: {portalMeta?.tables.statusHistory ?? 0}`). PBKDF2-SHA256 password
+                  hashing, HttpOnly cookies, HTTP security headers, automatic expired session purge,
+                  and 30-day post-resolution report deletion protect citizen data.
+                </p>
+              </div>
+
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                  Recent Super Admin / Security Events
+                </h3>
+                {portalMeta?.auditLogs && portalMeta.auditLogs.length > 0 ? (
+                  <div className="space-y-2 max-h-56 overflow-y-auto">
+                    {portalMeta.auditLogs.map((log) => (
+                      <div
+                        key={log.id}
+                        className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 text-xs flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-semibold text-slate-900 dark:text-white">
+                            {log.action}
+                          </span>{' '}
+                          <span className="text-slate-500 truncate">({log.target})</span>
+                          <p className="text-[11px] text-slate-400">{log.actor_email}</p>
+                        </div>
+                        <span className="text-[11px] text-slate-400 shrink-0">
+                          {new Date(log.created_at).toLocaleTimeString('en-IN', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500">
+                    Security audit events will appear here after administrative changes.
+                  </p>
+                )}
+              </div>
+            </Card>
+          </div>
         </div>
       )}
 

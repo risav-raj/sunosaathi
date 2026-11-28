@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { Layout, AuthLayout, DashboardLayout } from '../components/layout/Layout';
+import { ProtectedRoute } from '../components/auth/ProtectedRoute';
 import { LandingPage } from '../pages/LandingPage';
 import { LoginPage } from '../pages/LoginPage';
 import { AdminPortalGateway } from '../pages/AdminPortalGateway';
@@ -36,14 +37,18 @@ function RouteFallback() {
   return <LoadingSplash fullScreen={false} />;
 }
 
-function withSuspense(element: ReactNode) {
-  return <Suspense fallback={<RouteFallback />}>{element}</Suspense>;
+function withProtectedSuspense(element: ReactNode) {
+  return (
+    <ProtectedRoute>
+      <Suspense fallback={<RouteFallback />}>{element}</Suspense>
+    </ProtectedRoute>
+  );
 }
 
 /**
  * Renders the dedicated Admin Portal immediately when visited on an admin host
  * (`admin.*`, `*-admin.*`, or any custom domain set in Cloudflare D1 `portal_settings.admin_domain`),
- * otherwise serves the public citizen LandingPage.
+ * otherwise serves the public citizen Intro / LandingPage.
  */
 function RootEntrySwitch() {
   const host = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
@@ -76,12 +81,15 @@ export const router = createBrowserRouter([
     element: <Layout />,
     children: [
       { index: true, element: <RootEntrySwitch /> },
-      { path: 'voice', element: withSuspense(<VoiceAssistantPage />) },
-      { path: 'track', element: withSuspense(<ComplaintTrackingPage />) },
-      { path: 'track/:complaintId', element: withSuspense(<ComplaintTrackingPage />) },
-      { path: 'report', element: withSuspense(<ComplaintFormPage />) },
-      { path: 'complaint/track', element: withSuspense(<ComplaintTrackingPage />) },
-      { path: 'complaint/track/:complaintId', element: withSuspense(<ComplaintTrackingPage />) },
+      { path: 'voice', element: withProtectedSuspense(<VoiceAssistantPage />) },
+      { path: 'track', element: withProtectedSuspense(<ComplaintTrackingPage />) },
+      { path: 'track/:complaintId', element: withProtectedSuspense(<ComplaintTrackingPage />) },
+      { path: 'report', element: withProtectedSuspense(<ComplaintFormPage />) },
+      { path: 'complaint/track', element: withProtectedSuspense(<ComplaintTrackingPage />) },
+      {
+        path: 'complaint/track/:complaintId',
+        element: withProtectedSuspense(<ComplaintTrackingPage />),
+      },
       { path: 'complaint/new', element: <Navigate to="/voice" replace /> },
     ],
   },
@@ -89,28 +97,43 @@ export const router = createBrowserRouter([
     element: <AuthLayout />,
     children: [
       { path: '/login', element: <LoginPage /> },
-      { path: '/register', element: withSuspense(<RegisterPage />) },
+      {
+        path: '/register',
+        element: <Suspense fallback={<RouteFallback />}><RegisterPage /></Suspense>,
+      },
     ],
   },
   {
     path: '/dashboard',
-    element: <DashboardLayout />,
+    element: (
+      <ProtectedRoute>
+        <DashboardLayout />
+      </ProtectedRoute>
+    ),
     children: [
-      { index: true, element: withSuspense(<CitizenDashboard />) },
-      { path: 'complaint/new', element: withSuspense(<ComplaintFormPage />) },
-      { path: 'voice', element: withSuspense(<VoiceAssistantPage />) },
-      { path: 'profile', element: withSuspense(<ProfilePage />) },
+      { index: true, element: withProtectedSuspense(<CitizenDashboard />) },
+      { path: 'complaint/new', element: withProtectedSuspense(<ComplaintFormPage />) },
+      { path: 'voice', element: withProtectedSuspense(<VoiceAssistantPage />) },
+      { path: 'profile', element: withProtectedSuspense(<ProfilePage />) },
     ],
   },
   {
     path: '/admin',
-    element: <DashboardLayout />,
-    children: [{ index: true, element: withSuspense(<AdminDashboard />) }],
+    element: (
+      <ProtectedRoute>
+        <DashboardLayout />
+      </ProtectedRoute>
+    ),
+    children: [{ index: true, element: withProtectedSuspense(<AdminDashboard />) }],
   },
   {
     path: '/official',
-    element: <DashboardLayout />,
-    children: [{ index: true, element: withSuspense(<OfficialDepartmentPage />) }],
+    element: (
+      <ProtectedRoute>
+        <DashboardLayout />
+      </ProtectedRoute>
+    ),
+    children: [{ index: true, element: withProtectedSuspense(<OfficialDepartmentPage />) }],
   },
   {
     path: '*',

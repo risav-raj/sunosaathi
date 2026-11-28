@@ -21,6 +21,7 @@ export interface UserProfile {
   email: string;
   role: 'citizen' | 'official' | 'admin';
   department?: DepartmentCode | null;
+  isSuperAdmin?: boolean;
   preferredLanguage: Language;
   createdAt: Date;
   updatedAt: Date;

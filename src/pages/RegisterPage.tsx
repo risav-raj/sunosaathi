@@ -58,7 +58,7 @@ export function RegisterPage() {
     try {
       await registerUser(data.email, data.password, data.name, data.language);
       toast(t('registrationSuccess'), { variant: 'success' });
-      navigate('/dashboard');
+      navigate('/voice', { replace: true });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : t('registrationFailed');
       setError(message);
@@ -220,7 +220,7 @@ export function RegisterPage() {
             </Button>
           </form>
 
-          <GoogleSignInButton text="signup_with" onSuccess={() => navigate('/dashboard')} />
+          <GoogleSignInButton text="signup_with" onSuccess={() => navigate('/voice', { replace: true })} />
 
           <p className="mt-5 text-center text-sm text-gray-600 dark:text-slate-300">
             {t('hasAccount')}{' '}
