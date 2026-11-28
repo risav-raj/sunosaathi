@@ -128,6 +128,11 @@ export async function logoutUser(): Promise<void> {
   }
 }
 
+export async function deleteMyAccount(): Promise<void> {
+  await apiRequest('/auth/me', { method: 'DELETE' });
+  setStoredToken(null);
+}
+
 export function getDemoAccounts(): DemoAccount[] {
   return isDemoMode ? DEMO_ACCOUNTS : [];
 }

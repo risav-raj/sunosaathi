@@ -1,13 +1,21 @@
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { Card, CardHeader, CardTitle, CardContent } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
+import { Button } from '../components/ui/Button';
+import { Modal } from '../components/ui/Modal';
 import { ThemeToggleSwitch } from '../components/ui/ThemeToggleSwitch';
-import { User, Mail, Shield } from 'lucide-react';
+import { toast } from '../components/ui/Toast';
+import { User, Mail, Shield, Trash2, AlertTriangle } from 'lucide-react';
 
 export function ProfilePage() {
-  const { user, userProfile } = useAuth();
+  const { user, userProfile, deleteAccount } = useAuth();
   const { t } = useLanguage();
+  const navigate = useNavigate();
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   if (!user) {
     return (
@@ -16,6 +24,22 @@ export function ProfilePage() {
       </Card>
     );
   }
+
+  const handleDeleteOwnAccount = async () => {
+    setDeleting(true);
+    try {
+      await deleteAccount();
+      toast('Your account has been permanently deleted.', { variant: 'success' });
+      setConfirmDeleteOpen(false);
+      navigate('/', { replace: true });
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Unable to delete account.', {
+        variant: 'error',
+      });
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   return (
     <div className="max-w-2xl mx-auto space-y-6">
@@ -51,15 +75,76 @@ export function ProfilePage() {
 
           <div className="pt-4 border-t border-gray-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <p className="font-medium text-gray-800 dark:text-slate-200">Appearance &amp; Style Theme</p>
+              <p className="font-medium text-gray-800 dark:text-slate-200">
+                Appearance &amp; Style Theme
+              </p>
               <p className="text-xs text-gray-500 dark:text-slate-400">
                 Choose your color style and Light or Dark theme
               </p>
             </div>
             <ThemeToggleSwitch showLabel showStylePicker />
           </div>
+
+          <div className="pt-4 border-t border-gray-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <p className="font-medium text-red-700 dark:text-red-400">Delete My Account</p>
+              <p className="text-xs text-gray-500 dark:text-slate-400">
+                {userProfile?.isSuperAdmin
+                  ? 'Protected Super Admin accounts cannot be self-deleted.'
+                  : 'Permanently delete your user ID, active sessions, and submitted complaints.'}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              disabled={Boolean(userProfile?.isSuperAdmin)}
+              onClick={() => setConfirmDeleteOpen(true)}
+              icon={<Trash2 className="h-4 w-4" />}
+            >
+              Delete My ID
+            </Button>
+          </div>
         </CardContent>
       </Card>
+
+      <Modal
+        open={confirmDeleteOpen}
+        onOpenChange={setConfirmDeleteOpen}
+        title="Confirm Account Deletion"
+        size="sm"
+      >
+        <div className="space-y-4 text-sm">
+          <div className="flex items-start gap-3 p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-800 dark:text-red-200">
+            <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
+            <p>
+              This will permanently delete your account (<strong>{user.email}</strong>) and remove
+              your active sessions and associated complaints. This action cannot be undone.
+            </p>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setConfirmDeleteOpen(false)}
+              disabled={deleting}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              loading={deleting}
+              onClick={() => void handleDeleteOwnAccount()}
+              icon={<Trash2 className="h-4 w-4" />}
+            >
+              Yes, Delete My ID
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

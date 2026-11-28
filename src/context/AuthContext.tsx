@@ -17,6 +17,7 @@ import {
   registerUser,
   registerOfficialAccount,
   loginDemoAccount,
+  deleteMyAccount,
   isDemoMode,
 } from '../services/authService';
 
@@ -70,6 +71,7 @@ interface AuthContextType {
     hostname: string;
   }) => Promise<UserProfile>;
   logout: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
   loginAsDemo: (role: 'citizen' | 'admin') => Promise<UserProfile>;
   demoAccounts: DemoAccount[];
   isDemoUser: boolean;
@@ -147,6 +149,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     writeCachedProfile(null);
   };
 
+  const deleteAccount = async () => {
+    await deleteMyAccount();
+    setUserProfile(null);
+    writeCachedProfile(null);
+  };
+
   const loginAsDemo = async (role: 'citizen' | 'admin') => {
     const profile = await loginDemoAccount(role);
     setUserProfile(profile);
@@ -167,6 +175,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         register,
         registerOfficial,
         logout,
+        deleteAccount,
         loginAsDemo,
         demoAccounts,
         isDemoUser,

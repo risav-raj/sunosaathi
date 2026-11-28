@@ -1061,6 +1061,22 @@ Rules:
       return json({ ok: true }, 200, { 'Set-Cookie': buildSessionCookie('', request, 0) });
     }
 
+    // Auth: Self-delete own account (every non-protected user can delete their own ID)
+    if (path === '/auth/me' && method === 'DELETE') {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) return json({ error: 'Authentication required.' }, 401);
+      if (isSuperAdminUser(user, env)) {
+        return json({ error: 'Protected Super Admin accounts cannot be self-deleted.' }, 403);
+      }
+
+      await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id).run();
+      await env.DB.prepare('DELETE FROM complaints WHERE user_id = ?').bind(user.id).run();
+      await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id).run();
+      await writeSecurityAuditLog(env, user, 'self_delete_user', user.email);
+
+      return json({ ok: true }, 200, { 'Set-Cookie': buildSessionCookie('', request, 0) });
+    }
+
     // Complaints: List citizen's own complaints
     if (path === '/complaints' && method === 'GET') {
       const user = await getAuthenticatedUser(request, env);
