@@ -258,6 +258,96 @@ export async function updateComplaintStatus(
   });
 }
 
+export async function deleteAdminComplaint(complaintId: string): Promise<void> {
+  await apiRequest(`/admin/complaints/${encodeURIComponent(complaintId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function purgeCompletedComplaints(forceAll = false): Promise<number> {
+  const res = await apiRequest<{ ok: boolean; deletedCount: number }>(
+    '/admin/complaints/purge-completed',
+    {
+      method: 'POST',
+      body: JSON.stringify({ forceAll }),
+    }
+  );
+  return res.deletedCount;
+}
+
+export async function fetchOfficialComplaints(): Promise<{
+  department: string;
+  departmentLabel: string;
+  complaints: Complaint[];
+}> {
+  const res = await apiRequest<{
+    department: string;
+    departmentLabel: string;
+    complaints: RawComplaint[];
+  }>('/official/complaints');
+  return {
+    department: res.department,
+    departmentLabel: res.departmentLabel,
+    complaints: res.complaints.map(toComplaint),
+  };
+}
+
+export async function updateOfficialComplaintStatus(
+  complaintId: string,
+  status: ComplaintStatus,
+  note: string,
+  options?: { rejectionReason?: string; wipeDataNow?: boolean }
+): Promise<{ ok: boolean; wiped?: boolean; purgeAfter?: string | null }> {
+  return apiRequest(`/official/complaints/${encodeURIComponent(complaintId)}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({
+      status,
+      note,
+      rejectionReason: options?.rejectionReason,
+      wipeDataNow: options?.wipeDataNow === true,
+    }),
+  });
+}
+
+export async function fetchDepartmentNotifications(): Promise<{
+  notifications: Array<{
+    id: string;
+    department: import('../types').DepartmentCode;
+    complaintId: string | null;
+    title: string;
+    message: string;
+    isRead: boolean;
+    createdAt: Date;
+  }>;
+  unreadCount: number;
+}> {
+  const res = await apiRequest<{
+    notifications: Array<{
+      id: string;
+      department: import('../types').DepartmentCode;
+      complaintId: string | null;
+      title: string;
+      message: string;
+      isRead: boolean;
+      createdAt: string;
+    }>;
+    unreadCount: number;
+  }>('/official/notifications');
+  return {
+    notifications: res.notifications.map((n) => ({
+      ...n,
+      createdAt: new Date(n.createdAt),
+    })),
+    unreadCount: res.unreadCount,
+  };
+}
+
+export async function markNotificationRead(id: string | 'all'): Promise<void> {
+  await apiRequest(`/official/notifications/${encodeURIComponent(id)}/read`, {
+    method: 'PATCH',
+  });
+}
+
 export async function editAdminComplaint(
   complaintId: string,
   updates: {

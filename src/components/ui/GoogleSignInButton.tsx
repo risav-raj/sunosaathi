@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { fetchAuthConfig } from '../../services/voiceApiService';
+import { Button } from './Button';
 import { toast } from './Toast';
 
 declare global {
@@ -32,15 +33,15 @@ export function GoogleSignInButton({
   const { loginWithGoogle } = useAuth();
   const containerRef = useRef<HTMLDivElement>(null);
   const [clientId, setClientId] = useState<string>('');
-  const [loaded, setLoaded] = useState(false);
+  const [redirectAvailable, setRedirectAvailable] = useState(false);
 
   useEffect(() => {
     let active = true;
     void fetchAuthConfig()
       .then((cfg) => {
-        if (active && cfg.googleClientId) {
-          setClientId(cfg.googleClientId);
-        }
+        if (!active) return;
+        if (cfg.googleClientId) setClientId(cfg.googleClientId);
+        if (cfg.googleRedirectAvailable) setRedirectAvailable(true);
       })
       .catch(() => undefined);
     return () => {
@@ -49,7 +50,7 @@ export function GoogleSignInButton({
   }, []);
 
   useEffect(() => {
-    if (!clientId) return;
+    if (!clientId || redirectAvailable) return;
 
     const initGoogleButton = () => {
       const gsi = window.google?.accounts?.id;
@@ -81,7 +82,6 @@ export function GoogleSignInButton({
         text,
         width: 320,
       });
-      setLoaded(true);
     };
 
     if (window.google?.accounts?.id) {
@@ -101,9 +101,9 @@ export function GoogleSignInButton({
     script.defer = true;
     script.onload = initGoogleButton;
     document.head.appendChild(script);
-  }, [clientId, loginWithGoogle, onSuccess, text]);
+  }, [clientId, redirectAvailable, loginWithGoogle, onSuccess, text]);
 
-  if (!clientId) {
+  if (!clientId && !redirectAvailable) {
     return null;
   }
 
@@ -117,13 +117,25 @@ export function GoogleSignInButton({
           <span className="px-3 bg-white dark:bg-[#0e1729] text-slate-400">or</span>
         </div>
       </div>
-      <div
-        ref={containerRef}
-        className="flex justify-center min-h-[44px]"
-        aria-label="Sign in with Google"
-      />
-      {!loaded && (
-        <div className="text-center text-xs text-slate-400">Loading Google Sign-In...</div>
+
+      {redirectAvailable ? (
+        <Button
+          type="button"
+          variant="secondary"
+          fullWidth
+          size="lg"
+          onClick={() => {
+            window.location.href = '/api/auth/google/start?next=/dashboard';
+          }}
+        >
+          Continue with Google
+        </Button>
+      ) : (
+        <div
+          ref={containerRef}
+          className="flex justify-center min-h-[44px]"
+          aria-label="Sign in with Google"
+        />
       )}
     </div>
   );

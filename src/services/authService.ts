@@ -22,7 +22,8 @@ interface RawUser {
   uid: string;
   name: string;
   email: string;
-  role: 'citizen' | 'admin';
+  role: 'citizen' | 'official' | 'admin';
+  department?: 'roads' | 'electrical' | 'water' | 'sanitation' | 'all' | null;
   preferredLanguage: Language;
   createdAt: string;
   updatedAt: string;
@@ -33,7 +34,8 @@ function toUserProfile(raw: RawUser): UserProfile {
     uid: raw.uid,
     name: raw.name,
     email: raw.email,
-    role: raw.role === 'admin' ? 'admin' : 'citizen',
+    role: raw.role === 'admin' ? 'admin' : raw.role === 'official' ? 'official' : 'citizen',
+    department: raw.department || null,
     preferredLanguage: raw.preferredLanguage || 'en',
     createdAt: new Date(raw.createdAt),
     updatedAt: new Date(raw.updatedAt),
@@ -72,6 +74,22 @@ export async function loginGoogleCredential(credential: string): Promise<UserPro
   const res = await apiRequest<{ user: RawUser; token: string }>('/auth/google', {
     method: 'POST',
     body: JSON.stringify({ credential }),
+  });
+  setStoredToken(res.token);
+  return toUserProfile(res.user);
+}
+
+export async function registerOfficialAccount(params: {
+  name: string;
+  email: string;
+  password: string;
+  department: 'roads' | 'electrical' | 'water' | 'sanitation';
+  portalPath: string;
+  hostname: string;
+}): Promise<UserProfile> {
+  const res = await apiRequest<{ user: RawUser; token: string }>('/portal/official-register', {
+    method: 'POST',
+    body: JSON.stringify(params),
   });
   setStoredToken(res.token);
   return toUserProfile(res.user);

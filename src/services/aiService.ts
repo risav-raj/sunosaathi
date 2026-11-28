@@ -64,3 +64,60 @@ export async function updateAdminPortalSettings(updates: {
     }
   );
 }
+
+export interface ManagedUserRecord {
+  uid: string;
+  name: string;
+  email: string;
+  role: 'citizen' | 'official' | 'admin';
+  department: 'roads' | 'electrical' | 'water' | 'sanitation' | 'all' | null;
+  preferredLanguage: Language;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export async function fetchAdminUsers(): Promise<ManagedUserRecord[]> {
+  const res = await apiRequest<{ users: ManagedUserRecord[] }>('/admin/users');
+  return res.users;
+}
+
+export async function createAdminUser(params: {
+  name: string;
+  email: string;
+  password: string;
+  role: 'citizen' | 'official' | 'admin';
+  department?: 'roads' | 'electrical' | 'water' | 'sanitation' | 'all' | null;
+  preferredLanguage?: Language;
+}): Promise<ManagedUserRecord | null> {
+  const res = await apiRequest<{ ok: boolean; user: ManagedUserRecord | null }>('/admin/users', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+  return res.user;
+}
+
+export async function updateAdminUser(
+  uid: string,
+  updates: {
+    name?: string;
+    role?: 'citizen' | 'official' | 'admin';
+    department?: 'roads' | 'electrical' | 'water' | 'sanitation' | 'all' | null;
+    preferredLanguage?: Language;
+    newPassword?: string;
+  }
+): Promise<ManagedUserRecord | null> {
+  const res = await apiRequest<{ ok: boolean; user: ManagedUserRecord | null }>(
+    `/admin/users/${encodeURIComponent(uid)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    }
+  );
+  return res.user;
+}
+
+export async function deleteAdminUser(uid: string): Promise<void> {
+  await apiRequest(`/admin/users/${encodeURIComponent(uid)}`, {
+    method: 'DELETE',
+  });
+}

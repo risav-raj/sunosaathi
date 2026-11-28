@@ -25,6 +25,9 @@ const VoiceAssistantPage = lazy(() =>
 const AdminDashboard = lazy(() =>
   import('../pages/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
 );
+const OfficialDepartmentPage = lazy(() =>
+  import('../pages/OfficialDepartmentPage').then((m) => ({ default: m.OfficialDepartmentPage }))
+);
 const ProfilePage = lazy(() =>
   import('../pages/ProfilePage').then((m) => ({ default: m.ProfilePage }))
 );
@@ -103,6 +106,11 @@ export const router = createBrowserRouter([
     path: '/admin',
     element: <DashboardLayout />,
     children: [{ index: true, element: withSuspense(<AdminDashboard />) }],
+  },
+  {
+    path: '/official',
+    element: <DashboardLayout />,
+    children: [{ index: true, element: withSuspense(<OfficialDepartmentPage />) }],
   },
   {
     path: '*',

@@ -1,5 +1,5 @@
 import { Link, Outlet, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Mic, FilePlus, Search, ShieldCheck, User } from 'lucide-react';
+import { LayoutDashboard, Mic, FilePlus, Search, ShieldCheck, User, Building2 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { Header } from './Header';
 import { Footer } from './Footer';
@@ -47,6 +47,7 @@ export function DashboardLayout() {
     { path: '/dashboard/voice', label: 'Voice', icon: Mic, show: true },
     { path: '/dashboard/complaint/new', label: 'Form', icon: FilePlus, show: true },
     { path: '/complaint/track', label: 'Track', icon: Search, show: true },
+    { path: '/official', label: 'Dept Desk', icon: Building2, show: userProfile?.role === 'official' },
     { path: '/admin', label: 'Admin', icon: ShieldCheck, show: userProfile?.role === 'admin' },
   ];
 
@@ -106,6 +107,12 @@ function DashboardSidebar() {
     { path: '/dashboard/complaint/new', label: t('newFormComplaint'), icon: FilePlus, show: true },
     { path: '/complaint/track', label: t('trackComplaint'), icon: Search, show: true },
     { path: '/dashboard/profile', label: t('profile'), icon: User, show: true },
+    {
+      path: '/official',
+      label: 'Department Desk',
+      icon: Building2,
+      show: userProfile?.role === 'official',
+    },
     {
       path: '/admin',
       label: t('adminDashboard'),

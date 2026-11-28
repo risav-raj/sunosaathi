@@ -41,6 +41,7 @@ export async function transcribeWithElevenLabs(
 
 export interface AuthConfigResponse {
   googleClientId: string;
+  googleRedirectAvailable?: boolean;
   elevenLabsEnabled: boolean;
 }
 

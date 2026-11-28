@@ -15,9 +15,12 @@ export interface Env {
   NVIDIA_API_KEY?: string;
   NVIDIA_MODEL?: string;
   GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
   ELEVENLABS_API_KEY?: string;
   ELEVENLABS_VOICE_ID?: string;
 }
+
+export type DepartmentCode = 'roads' | 'electrical' | 'water' | 'sanitation' | 'all';
 
 interface UserRow {
   id: string;
@@ -25,7 +28,8 @@ interface UserRow {
   email: string;
   password_hash: string;
   password_salt: string;
-  role: 'citizen' | 'admin';
+  role: 'citizen' | 'official' | 'admin';
+  department: string | null;
   preferred_language: string;
   created_at: string;
   updated_at: string;
@@ -43,8 +47,20 @@ interface ComplaintRow {
   preferred_language: string;
   status: string;
   rejection_reason: string | null;
+  resolved_at: string | null;
+  purge_after: string | null;
   created_at: string;
   updated_at: string;
+}
+
+interface NotificationRow {
+  id: string;
+  department: string;
+  complaint_id: string | null;
+  title: string;
+  message: string;
+  is_read: number;
+  created_at: string;
 }
 
 interface HistoryRow {
@@ -59,7 +75,31 @@ interface HistoryRow {
 const VALID_CATEGORIES = new Set(['road_damage', 'streetlight', 'water_supply', 'garbage']);
 const VALID_STATUSES = new Set(['submitted', 'under_review', 'in_progress', 'resolved', 'rejected']);
 const VALID_LANGUAGES = new Set(['en', 'hi', 'hinglish', 'bhojpuri', 'maithili']);
+const VALID_ROLES = new Set(['citizen', 'official', 'admin']);
+const VALID_DEPARTMENTS = new Set(['roads', 'electrical', 'water', 'sanitation', 'all']);
 const SESSION_COOKIE_NAME = 'sunosaathi_session';
+
+const CATEGORY_TO_DEPT: Record<string, DepartmentCode> = {
+  road_damage: 'roads',
+  streetlight: 'electrical',
+  water_supply: 'water',
+  garbage: 'sanitation',
+};
+
+const DEPT_TO_CATEGORY: Record<string, string> = {
+  roads: 'road_damage',
+  electrical: 'streetlight',
+  water: 'water_supply',
+  sanitation: 'garbage',
+};
+
+const DEPT_LABELS: Record<string, string> = {
+  roads: 'Roads & Public Works Dept',
+  electrical: 'Streetlight & Electrical Dept',
+  water: 'Water Supply Dept',
+  sanitation: 'Sanitation & Waste Dept',
+  all: 'All Departments',
+};
 
 function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(data), {
@@ -136,18 +176,64 @@ function buildSessionCookie(token: string, request: Request, maxAgeSeconds: numb
 
 async function getAuthenticatedUser(request: Request, env: Env): Promise<UserRow | null> {
   const token = extractSessionToken(request);
-  if (!token) return null;
+  if (token) {
+    const tokenHash = await sha256Hex(token);
+    const row = await env.DB.prepare(
+      `SELECT u.* FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ? AND s.expires_at > ?`
+    )
+      .bind(tokenHash, new Date().toISOString())
+      .first<UserRow>();
+    if (row) return row;
+  }
 
-  const tokenHash = await sha256Hex(token);
-  const row = await env.DB.prepare(
-    `SELECT u.* FROM sessions s
-     JOIN users u ON u.id = s.user_id
-     WHERE s.token_hash = ? AND s.expires_at > ?`
-  )
-    .bind(tokenHash, new Date().toISOString())
-    .first<UserRow>();
+  // Automatic Cloudflare Zero Trust Access authentication when protected by Cloudflare Access + Google SSO
+  const cfEmail = request.headers.get('Cf-Access-Authenticated-User-Email')?.trim().toLowerCase();
+  if (cfEmail) {
+    let cfUser = await env.DB.prepare('SELECT * FROM users WHERE email = ?')
+      .bind(cfEmail)
+      .first<UserRow>();
+    if (!cfUser) {
+      const uid = `usr_${randomToken(12)}`;
+      const salt = randomToken(16);
+      const randomHash = await hashPassword(randomToken(24), salt);
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO users (id, name, email, password_hash, password_salt, role, department, preferred_language, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'citizen', NULL, 'en', ?, ?)`
+      )
+        .bind(uid, cfEmail.split('@')[0], cfEmail, randomHash, salt, now, now)
+        .run();
+      cfUser = await env.DB.prepare('SELECT * FROM users WHERE id = ?')
+        .bind(uid)
+        .first<UserRow>();
+    }
+    return cfUser || null;
+  }
 
-  return row || null;
+  return null;
+}
+
+async function purgeExpiredResolvedComplaints(env: Env): Promise<number> {
+  const now = new Date().toISOString();
+  try {
+    const { results } = await env.DB.prepare(
+      "SELECT complaint_id FROM complaints WHERE status = 'resolved' AND purge_after IS NOT NULL AND purge_after <= ?"
+    )
+      .bind(now)
+      .all<{ complaint_id: string }>();
+
+    if (!results.length) return 0;
+    for (const r of results) {
+      await env.DB.prepare('DELETE FROM notifications WHERE complaint_id = ?').bind(r.complaint_id).run();
+      await env.DB.prepare('DELETE FROM status_history WHERE complaint_id = ?').bind(r.complaint_id).run();
+      await env.DB.prepare('DELETE FROM complaints WHERE complaint_id = ?').bind(r.complaint_id).run();
+    }
+    return results.length;
+  } catch {
+    return 0;
+  }
 }
 
 function sanitizeUser(row: UserRow) {
@@ -156,6 +242,7 @@ function sanitizeUser(row: UserRow) {
     name: row.name,
     email: row.email,
     role: row.role,
+    department: row.department || null,
     preferredLanguage: row.preferred_language,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -175,6 +262,8 @@ function mapComplaint(row: ComplaintRow) {
     preferredLanguage: row.preferred_language,
     status: row.status,
     rejectionReason: row.rejection_reason,
+    resolvedAt: row.resolved_at || null,
+    purgeAfter: row.purge_after || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -371,10 +460,208 @@ Rules:
         .catch(() => null);
 
       const googleClientId = (env.GOOGLE_CLIENT_ID || row?.setting_value || '').trim();
+      const googleRedirectAvailable = Boolean(googleClientId && env.GOOGLE_CLIENT_SECRET?.trim());
       return json({
         googleClientId,
+        googleRedirectAvailable,
         elevenLabsEnabled: Boolean(env.ELEVENLABS_API_KEY && env.ELEVENLABS_API_KEY.trim()),
       });
+    }
+
+    // Auth: Cloudflare OAuth Server-Side Google Authorization Code Start & Callback
+    if (path === '/auth/google/start' && method === 'GET') {
+      const row = await env.DB.prepare(
+        "SELECT setting_value FROM portal_settings WHERE setting_key = 'google_client_id'"
+      )
+        .first<{ setting_value: string }>()
+        .catch(() => null);
+      const clientId = (env.GOOGLE_CLIENT_ID || row?.setting_value || '').trim();
+      if (!clientId || !env.GOOGLE_CLIENT_SECRET?.trim()) {
+        return json({ error: 'Cloudflare Google OAuth secrets are not configured yet.' }, 503);
+      }
+
+      const nextPath = url.searchParams.get('next') || '/dashboard';
+      const redirectUri = `${url.origin}/api/auth/google/callback`;
+      const oauthUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+      oauthUrl.searchParams.set('client_id', clientId);
+      oauthUrl.searchParams.set('redirect_uri', redirectUri);
+      oauthUrl.searchParams.set('response_type', 'code');
+      oauthUrl.searchParams.set('scope', 'openid email profile');
+      oauthUrl.searchParams.set('prompt', 'select_account');
+      oauthUrl.searchParams.set('state', nextPath);
+
+      return Response.redirect(oauthUrl.toString(), 302);
+    }
+
+    if (path === '/auth/google/callback' && method === 'GET') {
+      const code = url.searchParams.get('code');
+      const stateNext = url.searchParams.get('state') || '/dashboard';
+      if (!code) {
+        return Response.redirect(`${url.origin}/login?error=google_cancelled`, 302);
+      }
+
+      const row = await env.DB.prepare(
+        "SELECT setting_value FROM portal_settings WHERE setting_key = 'google_client_id'"
+      )
+        .first<{ setting_value: string }>()
+        .catch(() => null);
+      const clientId = (env.GOOGLE_CLIENT_ID || row?.setting_value || '').trim();
+      const clientSecret = env.GOOGLE_CLIENT_SECRET?.trim() || '';
+
+      if (!clientId || !clientSecret) {
+        return Response.redirect(`${url.origin}/login?error=google_not_configured`, 302);
+      }
+
+      const redirectUri = `${url.origin}/api/auth/google/callback`;
+      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: clientId,
+          client_secret: clientSecret,
+          redirect_uri: redirectUri,
+          grant_type: 'authorization_code',
+        }),
+      });
+
+      if (!tokenRes.ok) {
+        return Response.redirect(`${url.origin}/login?error=google_token_failed`, 302);
+      }
+
+      const tokenJson = (await tokenRes.json()) as { access_token?: string };
+      if (!tokenJson.access_token) {
+        return Response.redirect(`${url.origin}/login?error=google_no_access_token`, 302);
+      }
+
+      const profileRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+      });
+      if (!profileRes.ok) {
+        return Response.redirect(`${url.origin}/login?error=google_profile_failed`, 302);
+      }
+
+      const googleUser = (await profileRes.json()) as {
+        email?: string;
+        email_verified?: boolean;
+        name?: string;
+      };
+      if (!googleUser.email || !googleUser.email_verified) {
+        return Response.redirect(`${url.origin}/login?error=google_email_unverified`, 302);
+      }
+
+      const email = googleUser.email.trim().toLowerCase();
+      const name = (googleUser.name || email.split('@')[0] || 'Citizen').trim();
+      let userRow = await env.DB.prepare('SELECT * FROM users WHERE email = ?')
+        .bind(email)
+        .first<UserRow>();
+
+      if (!userRow) {
+        const uid = `usr_${randomToken(12)}`;
+        const salt = randomToken(16);
+        const randomHash = await hashPassword(randomToken(24), salt);
+        const now = new Date().toISOString();
+        await env.DB.prepare(
+          `INSERT INTO users (id, name, email, password_hash, password_salt, role, department, preferred_language, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'citizen', NULL, 'en', ?, ?)`
+        )
+          .bind(uid, name, email, randomHash, salt, now, now)
+          .run();
+        userRow = await env.DB.prepare('SELECT * FROM users WHERE id = ?')
+          .bind(uid)
+          .first<UserRow>();
+      }
+
+      if (!userRow) {
+        return Response.redirect(`${url.origin}/login?error=google_user_error`, 302);
+      }
+
+      const sessionToken = await createSession(env, userRow.id);
+      const safeTarget = stateNext.startsWith('/') ? stateNext : '/dashboard';
+      return new Response(null, {
+        status: 302,
+        headers: {
+          Location: `${url.origin}${safeTarget}`,
+          'Set-Cookie': buildSessionCookie(sessionToken, request, 7 * 24 * 3600),
+        },
+      });
+    }
+
+    // Separate Department Official Registration Portal (only reachable on Admin Domain or Hidden Admin Entry Path)
+    if (path === '/portal/official-register' && method === 'POST') {
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const pathname = String(body?.portalPath || '').trim().replace(/\/+$/, '') || '/';
+      const hostname = String(body?.hostname || '').trim().toLowerCase();
+
+      const { results } = await env.DB.prepare(
+        "SELECT setting_key, setting_value FROM portal_settings WHERE setting_key IN ('admin_login_path', 'admin_domain')"
+      ).all<{ setting_key: string; setting_value: string }>();
+
+      const settingsMap = new Map(results.map((r) => [r.setting_key, r.setting_value]));
+      const configuredPath =
+        (settingsMap.get('admin_login_path') || '/official-portal-access').trim().replace(/\/+$/, '') ||
+        '/official-portal-access';
+      const configuredDomain = (settingsMap.get('admin_domain') || '').trim().toLowerCase();
+
+      const isAuthorizedGateway =
+        (Boolean(hostname) &&
+          ((Boolean(configuredDomain) && hostname === configuredDomain) ||
+            hostname.startsWith('admin.') ||
+            hostname.includes('-admin.'))) ||
+        pathname === configuredPath;
+
+      if (!isAuthorizedGateway) {
+        return json(
+          { error: 'Official department registration is restricted to the official portal.' },
+          403
+        );
+      }
+
+      const name = String(body?.name || '').trim();
+      const email = String(body?.email || '').trim().toLowerCase();
+      const password = String(body?.password || '');
+      const department = String(body?.department || '').trim().toLowerCase();
+
+      if (name.length < 2) return json({ error: 'Name must be at least 2 characters.' }, 400);
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return json({ error: 'Valid official email address required.' }, 400);
+      }
+      if (password.length < 6) {
+        return json({ error: 'Password must be at least 6 characters.' }, 400);
+      }
+      if (!['roads', 'electrical', 'water', 'sanitation'].includes(department)) {
+        return json({ error: 'Please select a valid department.' }, 400);
+      }
+
+      const existing = await env.DB.prepare('SELECT id FROM users WHERE email = ?')
+        .bind(email)
+        .first();
+      if (existing) {
+        return json({ error: 'An account with this email already exists.' }, 409);
+      }
+
+      const uid = `off_${randomToken(12)}`;
+      const salt = randomToken(16);
+      const passwordHash = await hashPassword(password, salt);
+      const now = new Date().toISOString();
+
+      await env.DB.prepare(
+        `INSERT INTO users (id, name, email, password_hash, password_salt, role, department, preferred_language, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'official', ?, 'en', ?, ?)`
+      )
+        .bind(uid, name, email, passwordHash, salt, department, now, now)
+        .run();
+
+      const token = await createSession(env, uid);
+      const userRow = await env.DB.prepare('SELECT * FROM users WHERE id = ?')
+        .bind(uid)
+        .first<UserRow>();
+
+      return json(
+        { user: userRow ? sanitizeUser(userRow) : null, token },
+        201,
+        { 'Set-Cookie': buildSessionCookie(token, request, 7 * 24 * 3600) }
+      );
     }
 
     // Auth: Google OAuth ID Token Sign-In
@@ -774,12 +1061,30 @@ Rules:
         .bind(`hist_${randomToken(8)}`, complaintId, user.id, now)
         .run();
 
+      // Automatically notify the responsible Government Department
+      const targetDept = CATEGORY_TO_DEPT[category] || 'roads';
+      const deptLabel = DEPT_LABELS[targetDept] || 'Department';
+      await env.DB.prepare(
+        `INSERT INTO notifications (id, department, complaint_id, title, message, is_read, created_at)
+         VALUES (?, ?, ?, ?, ?, 0, ?)`
+      )
+        .bind(
+          `ntf_${randomToken(8)}`,
+          targetDept,
+          complaintId,
+          `New Grievance Assigned: ${complaintId}`,
+          `${deptLabel}: "${description.slice(0, 90)}" reported at ${sanitizeLocationForPublic(locationText)}`,
+          now
+        )
+        .run();
+
       return json({ complaintId }, 201);
     }
 
-    // Complaints: Track by ID (owner/admin gets full view, everyone else gets PII-free public view)
+    // Complaints: Track by ID (owner/official/admin gets full view, everyone else gets PII-free public view)
     const trackMatch = path.match(/^\/complaints\/([^/]+)$/);
     if (trackMatch && method === 'GET') {
+      await purgeExpiredResolvedComplaints(env);
       const complaintId = decodeURIComponent(trackMatch[1]).trim().toUpperCase();
       const row = await env.DB.prepare('SELECT * FROM complaints WHERE complaint_id = ?')
         .bind(complaintId)
@@ -796,9 +1101,10 @@ Rules:
         .bind(complaintId)
         .all<HistoryRow>();
 
-      const isOwnerOrAdmin = !!user && (user.id === row.user_id || user.role === 'admin');
+      const isOwnerOrStaff =
+        !!user && (user.id === row.user_id || user.role === 'admin' || user.role === 'official');
 
-      if (isOwnerOrAdmin) {
+      if (isOwnerOrStaff) {
         return json(
           {
             kind: 'full',
@@ -839,11 +1145,186 @@ Rules:
       );
     }
 
-    // Admin: List all complaints
+    // Department Officials: List complaints for official's assigned department + notifications
+    if (path === '/official/complaints' && method === 'GET') {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) return json({ error: 'Authentication required.' }, 401);
+      if (user.role !== 'official' && user.role !== 'admin') {
+        return json({ error: 'Department official authorization required.' }, 403);
+      }
+
+      await purgeExpiredResolvedComplaints(env);
+
+      const deptCategory =
+        user.role === 'official' && user.department && user.department !== 'all'
+          ? DEPT_TO_CATEGORY[user.department]
+          : null;
+
+      const { results } = deptCategory
+        ? await env.DB.prepare(
+            'SELECT * FROM complaints WHERE category = ? ORDER BY created_at DESC'
+          )
+            .bind(deptCategory)
+            .all<ComplaintRow>()
+        : await env.DB.prepare('SELECT * FROM complaints ORDER BY created_at DESC').all<ComplaintRow>();
+
+      return json({
+        department: user.department || 'all',
+        departmentLabel: DEPT_LABELS[user.department || 'all'] || 'Department',
+        complaints: results.map(mapComplaint),
+      });
+    }
+
+    if (path === '/official/notifications' && method === 'GET') {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) return json({ error: 'Authentication required.' }, 401);
+      if (user.role !== 'official' && user.role !== 'admin') {
+        return json({ error: 'Department official authorization required.' }, 403);
+      }
+
+      const dept = user.role === 'official' && user.department ? user.department : 'all';
+      const { results } =
+        dept === 'all'
+          ? await env.DB.prepare('SELECT * FROM notifications ORDER BY created_at DESC LIMIT 40').all<NotificationRow>()
+          : await env.DB.prepare(
+              'SELECT * FROM notifications WHERE department = ? OR department = \'all\' ORDER BY created_at DESC LIMIT 40'
+            )
+              .bind(dept)
+              .all<NotificationRow>();
+
+      return json({
+        notifications: results.map((n) => ({
+          id: n.id,
+          department: n.department,
+          complaintId: n.complaint_id,
+          title: n.title,
+          message: n.message,
+          isRead: n.is_read === 1,
+          createdAt: n.created_at,
+        })),
+        unreadCount: results.filter((n) => n.is_read === 0).length,
+      });
+    }
+
+    const notifReadMatch = path.match(/^\/official\/notifications\/([^/]+)\/read$/);
+    if (notifReadMatch && method === 'PATCH') {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) return json({ error: 'Authentication required.' }, 401);
+      if (user.role !== 'official' && user.role !== 'admin') {
+        return json({ error: 'Department official authorization required.' }, 403);
+      }
+
+      const notifId = decodeURIComponent(notifReadMatch[1]);
+      if (notifId === 'all') {
+        const dept = user.role === 'official' && user.department ? user.department : 'all';
+        if (dept === 'all') {
+          await env.DB.prepare('UPDATE notifications SET is_read = 1').run();
+        } else {
+          await env.DB.prepare('UPDATE notifications SET is_read = 1 WHERE department = ?')
+            .bind(dept)
+            .run();
+        }
+      } else {
+        await env.DB.prepare('UPDATE notifications SET is_read = 1 WHERE id = ?')
+          .bind(notifId)
+          .run();
+      }
+      return json({ ok: true });
+    }
+
+    // Official or Admin: Update Status / Mark Solved (with option to wipe complaint + photo immediately or auto-purge within 1 month)
+    const officialStatusMatch = path.match(/^\/official\/complaints\/([^/]+)\/status$/);
+    if (officialStatusMatch && method === 'PATCH') {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) return json({ error: 'Authentication required.' }, 401);
+      if (user.role !== 'official' && user.role !== 'admin') {
+        return json({ error: 'Department official authorization required.' }, 403);
+      }
+
+      const complaintId = decodeURIComponent(officialStatusMatch[1]).trim().toUpperCase();
+      const existing = await env.DB.prepare('SELECT * FROM complaints WHERE complaint_id = ?')
+        .bind(complaintId)
+        .first<ComplaintRow>();
+      if (!existing) return json({ error: 'Complaint not found.' }, 404);
+
+      if (
+        user.role === 'official' &&
+        user.department &&
+        user.department !== 'all' &&
+        CATEGORY_TO_DEPT[existing.category] !== user.department
+      ) {
+        return json({ error: 'This complaint belongs to another department.' }, 403);
+      }
+
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const status = String(body?.status || '');
+      const note = String(body?.note || '').trim();
+      const wipeDataNow = body?.wipeDataNow === true;
+      const rejectionReason =
+        typeof body?.rejectionReason === 'string' ? body.rejectionReason.trim() : null;
+
+      if (!VALID_STATUSES.has(status)) return json({ error: 'Invalid status value.' }, 400);
+      if (status === 'rejected' && !rejectionReason) {
+        return json({ error: 'A rejection reason is required.' }, 400);
+      }
+
+      if (status === 'resolved' && wipeDataNow) {
+        await env.DB.prepare('DELETE FROM notifications WHERE complaint_id = ?').bind(complaintId).run();
+        await env.DB.prepare('DELETE FROM status_history WHERE complaint_id = ?').bind(complaintId).run();
+        await env.DB.prepare('DELETE FROM complaints WHERE complaint_id = ?').bind(complaintId).run();
+        return json({
+          ok: true,
+          status: 'resolved',
+          wiped: true,
+          message: 'Complaint marked completely solved and all related data/photo removed.',
+        });
+      }
+
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const resolvedAt = status === 'resolved' ? nowIso : null;
+      const purgeAfter =
+        status === 'resolved' ? new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString() : null;
+
+      // Also strip photo payload immediately upon resolution to protect privacy
+      await env.DB.prepare(
+        `UPDATE complaints
+         SET status = ?, rejection_reason = ?, resolved_at = ?, purge_after = ?, photo_url = CASE WHEN ? = 'resolved' THEN NULL ELSE photo_url END, updated_at = ?
+         WHERE complaint_id = ?`
+      )
+        .bind(status, status === 'rejected' ? rejectionReason : null, resolvedAt, purgeAfter, status, nowIso, complaintId)
+        .run();
+
+      await env.DB.prepare(
+        `INSERT INTO status_history (id, complaint_id, status, note, updated_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          `hist_${randomToken(8)}`,
+          complaintId,
+          status,
+          note || `Updated by ${user.name} (${status.replace('_', ' ')})`,
+          user.id,
+          nowIso
+        )
+        .run();
+
+      if (status === 'resolved') {
+        await env.DB.prepare('UPDATE notifications SET is_read = 1 WHERE complaint_id = ?')
+          .bind(complaintId)
+          .run();
+      }
+
+      return json({ ok: true, status, wiped: false, purgeAfter, updatedAt: nowIso });
+    }
+
+    // Admin: List all complaints (auto-sweeps expired >1 month resolved records first)
     if (path === '/admin/complaints' && method === 'GET') {
       const user = await getAuthenticatedUser(request, env);
       if (!user) return json({ error: 'Authentication required.' }, 401);
       if (user.role !== 'admin') return json({ error: 'Admin access required.' }, 403);
+
+      await purgeExpiredResolvedComplaints(env);
 
       const status = url.searchParams.get('status');
       const category = url.searchParams.get('category');
@@ -898,11 +1379,18 @@ Rules:
         return json({ error: 'A rejection reason is required when rejecting a complaint.' }, 400);
       }
 
-      const now = new Date().toISOString();
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const resolvedAt = status === 'resolved' ? nowIso : null;
+      const purgeAfter =
+        status === 'resolved' ? new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString() : null;
+
       await env.DB.prepare(
-        'UPDATE complaints SET status = ?, rejection_reason = ?, updated_at = ? WHERE complaint_id = ?'
+        `UPDATE complaints
+         SET status = ?, rejection_reason = ?, resolved_at = ?, purge_after = ?, photo_url = CASE WHEN ? = 'resolved' THEN NULL ELSE photo_url END, updated_at = ?
+         WHERE complaint_id = ?`
       )
-        .bind(status, status === 'rejected' ? rejectionReason : null, now, complaintId)
+        .bind(status, status === 'rejected' ? rejectionReason : null, resolvedAt, purgeAfter, status, nowIso, complaintId)
         .run();
 
       await env.DB.prepare(
@@ -915,11 +1403,173 @@ Rules:
           status,
           note || `Status updated to ${status.replace('_', ' ')}`,
           user.id,
-          now
+          nowIso
         )
         .run();
 
-      return json({ ok: true, status, updatedAt: now }, 200);
+      return json({ ok: true, status, purgeAfter, updatedAt: nowIso }, 200);
+    }
+
+    // Admin: Purge completed reports (either >30 days expired OR forceAllCompleted)
+    if (path === '/admin/complaints/purge-completed' && method === 'POST') {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) return json({ error: 'Authentication required.' }, 401);
+      if (user.role !== 'admin') return json({ error: 'Admin access required.' }, 403);
+
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const forceAll = body?.forceAll === true;
+
+      if (forceAll) {
+        const { results } = await env.DB.prepare(
+          "SELECT complaint_id FROM complaints WHERE status IN ('resolved', 'rejected')"
+        ).all<{ complaint_id: string }>();
+        for (const r of results) {
+          await env.DB.prepare('DELETE FROM notifications WHERE complaint_id = ?').bind(r.complaint_id).run();
+          await env.DB.prepare('DELETE FROM status_history WHERE complaint_id = ?').bind(r.complaint_id).run();
+          await env.DB.prepare('DELETE FROM complaints WHERE complaint_id = ?').bind(r.complaint_id).run();
+        }
+        return json({ ok: true, deletedCount: results.length });
+      }
+
+      const deletedCount = await purgeExpiredResolvedComplaints(env);
+      return json({ ok: true, deletedCount });
+    }
+
+    // Admin: Delete a specific complaint report & all associated photos/data
+    const adminDeleteComplaintMatch = path.match(/^\/admin\/complaints\/([^/]+)$/);
+    if (adminDeleteComplaintMatch && method === 'DELETE') {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) return json({ error: 'Authentication required.' }, 401);
+      if (user.role !== 'admin') return json({ error: 'Admin access required.' }, 403);
+
+      const complaintId = decodeURIComponent(adminDeleteComplaintMatch[1]).trim().toUpperCase();
+      await env.DB.prepare('DELETE FROM notifications WHERE complaint_id = ?').bind(complaintId).run();
+      await env.DB.prepare('DELETE FROM status_history WHERE complaint_id = ?').bind(complaintId).run();
+      await env.DB.prepare('DELETE FROM complaints WHERE complaint_id = ?').bind(complaintId).run();
+      return json({ ok: true, complaintId });
+    }
+
+    // Admin: User Management (List, Add Citizen/Official/Admin, Edit User Settings, Delete User)
+    if (path === '/admin/users' && method === 'GET') {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) return json({ error: 'Authentication required.' }, 401);
+      if (user.role !== 'admin') return json({ error: 'Admin access required.' }, 403);
+
+      const { results } = await env.DB.prepare(
+        'SELECT * FROM users ORDER BY created_at DESC'
+      ).all<UserRow>();
+      return json({ users: results.map(sanitizeUser) });
+    }
+
+    if (path === '/admin/users' && method === 'POST') {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) return json({ error: 'Authentication required.' }, 401);
+      if (user.role !== 'admin') return json({ error: 'Admin access required.' }, 403);
+
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const name = String(body?.name || '').trim();
+      const email = String(body?.email || '').trim().toLowerCase();
+      const password = String(body?.password || '');
+      const role = VALID_ROLES.has(String(body?.role || '')) ? String(body?.role) : 'citizen';
+      const departmentRaw = String(body?.department || '').trim().toLowerCase();
+      const department =
+        role === 'official' && VALID_DEPARTMENTS.has(departmentRaw)
+          ? departmentRaw
+          : role === 'admin'
+            ? 'all'
+            : null;
+      const langRaw = String(body?.preferredLanguage || 'en');
+      const preferredLanguage = VALID_LANGUAGES.has(langRaw) ? langRaw : 'en';
+
+      if (name.length < 2) return json({ error: 'Name must be at least 2 characters.' }, 400);
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return json({ error: 'Valid email address required.' }, 400);
+      }
+      if (password.length < 6) return json({ error: 'Password must be at least 6 characters.' }, 400);
+      if (role === 'official' && !department) {
+        return json({ error: 'Department is required for official accounts.' }, 400);
+      }
+
+      const existing = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
+      if (existing) return json({ error: 'Email already registered.' }, 409);
+
+      const uid = `${role === 'official' ? 'off' : 'usr'}_${randomToken(12)}`;
+      const salt = randomToken(16);
+      const passwordHash = await hashPassword(password, salt);
+      const now = new Date().toISOString();
+
+      await env.DB.prepare(
+        `INSERT INTO users (id, name, email, password_hash, password_salt, role, department, preferred_language, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(uid, name, email, passwordHash, salt, role, department, preferredLanguage, now, now)
+        .run();
+
+      const created = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(uid).first<UserRow>();
+      return json({ ok: true, user: created ? sanitizeUser(created) : null }, 201);
+    }
+
+    const adminUserMatch = path.match(/^\/admin\/users\/([^/]+)$/);
+    if (adminUserMatch && method === 'PATCH') {
+      const admin = await getAuthenticatedUser(request, env);
+      if (!admin) return json({ error: 'Authentication required.' }, 401);
+      if (admin.role !== 'admin') return json({ error: 'Admin access required.' }, 403);
+
+      const targetId = decodeURIComponent(adminUserMatch[1]);
+      const target = await env.DB.prepare('SELECT * FROM users WHERE id = ?')
+        .bind(targetId)
+        .first<UserRow>();
+      if (!target) return json({ error: 'User not found.' }, 404);
+
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const name = body?.name ? String(body.name).trim() : target.name;
+      const role =
+        typeof body?.role === 'string' && VALID_ROLES.has(body.role) ? body.role : target.role;
+      const departmentRaw =
+        typeof body?.department === 'string' ? body.department.trim().toLowerCase() : target.department || '';
+      const department =
+        role === 'official' && VALID_DEPARTMENTS.has(departmentRaw)
+          ? departmentRaw
+          : role === 'admin'
+            ? 'all'
+            : null;
+      const preferredLanguage =
+        typeof body?.preferredLanguage === 'string' && VALID_LANGUAGES.has(body.preferredLanguage)
+          ? body.preferredLanguage
+          : target.preferred_language;
+      const now = new Date().toISOString();
+
+      let passwordHash = target.password_hash;
+      let passwordSalt = target.password_salt;
+      if (typeof body?.newPassword === 'string' && body.newPassword.length >= 6) {
+        passwordSalt = randomToken(16);
+        passwordHash = await hashPassword(body.newPassword, passwordSalt);
+      }
+
+      await env.DB.prepare(
+        `UPDATE users SET name = ?, role = ?, department = ?, preferred_language = ?, password_hash = ?, password_salt = ?, updated_at = ? WHERE id = ?`
+      )
+        .bind(name, role, department, preferredLanguage, passwordHash, passwordSalt, now, targetId)
+        .run();
+
+      const updated = await env.DB.prepare('SELECT * FROM users WHERE id = ?')
+        .bind(targetId)
+        .first<UserRow>();
+      return json({ ok: true, user: updated ? sanitizeUser(updated) : null });
+    }
+
+    if (adminUserMatch && method === 'DELETE') {
+      const admin = await getAuthenticatedUser(request, env);
+      if (!admin) return json({ error: 'Authentication required.' }, 401);
+      if (admin.role !== 'admin') return json({ error: 'Admin access required.' }, 403);
+
+      const targetId = decodeURIComponent(adminUserMatch[1]);
+      if (targetId === admin.id) {
+        return json({ error: 'You cannot delete your own active admin account.' }, 400);
+      }
+      await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetId).run();
+      await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(targetId).run();
+      return json({ ok: true });
     }
 
     // Admin / Officials: Edit full complaint record in Cloudflare D1 + append audit log
@@ -964,13 +1614,31 @@ Rules:
         return json({ error: 'A rejection reason is required when status is rejected.' }, 400);
       }
 
-      const now = new Date().toISOString();
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const resolvedAt = status === 'resolved' ? existing.resolved_at || nowIso : null;
+      const purgeAfter =
+        status === 'resolved'
+          ? existing.purge_after || new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString()
+          : null;
+
       await env.DB.prepare(
         `UPDATE complaints
-         SET category = ?, description = ?, location_text = ?, status = ?, rejection_reason = ?, updated_at = ?
+         SET category = ?, description = ?, location_text = ?, status = ?, rejection_reason = ?, resolved_at = ?, purge_after = ?, photo_url = CASE WHEN ? = 'resolved' THEN NULL ELSE photo_url END, updated_at = ?
          WHERE complaint_id = ?`
       )
-        .bind(category, description, locationText, status, rejectionReason, now, complaintId)
+        .bind(
+          category,
+          description,
+          locationText,
+          status,
+          rejectionReason,
+          resolvedAt,
+          purgeAfter,
+          status,
+          nowIso,
+          complaintId
+        )
         .run();
 
       await env.DB.prepare(
@@ -983,7 +1651,7 @@ Rules:
           status,
           note || `Official updated complaint record (${status.replace('_', ' ')})`,
           user.id,
-          now
+          nowIso
         )
         .run();
 

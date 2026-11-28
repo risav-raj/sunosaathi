@@ -159,7 +159,52 @@ async function run() {
   assert.equal(citizenAdminPatch.status, 403);
   console.log('✓ Citizen privilege escalation blocked (403 Forbidden)');
 
-  // 7. Admin demo workflow (only when --demo is enabled)
+  // 6b. Official Registration Isolation + Department Notification + Solve & Wipe Flow
+  const publicOffReg = await api('/api/portal/official-register', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: 'Attempt Public Official',
+      email: `verify_puboff_${suffix}@example.com`,
+      password: 'password123',
+      department: 'roads',
+      portalPath: '/register',
+      hostname: 'sunosaathi.pages.dev',
+    }),
+  });
+  assert.equal(publicOffReg.status, 403, 'Official registration must be blocked on public routes');
+
+  const offReg = await api('/api/portal/official-register', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: 'Roads Verify Officer',
+      email: `verify_off_${suffix}@example.com`,
+      password: 'password123',
+      department: 'roads',
+      portalPath: '/',
+      hostname: 'sunosaathi-admin.pages.dev',
+    }),
+  });
+  assert.equal(offReg.status, 201, `Official register failed: ${JSON.stringify(offReg.json)}`);
+  const officialToken = offReg.json.token;
+  assert.equal(offReg.json.user.role, 'official');
+  assert.equal(offReg.json.user.department, 'roads');
+
+  const offNotifs = await api('/api/official/notifications', {}, officialToken);
+  assert.equal(offNotifs.status, 200);
+  assert.ok(
+    offNotifs.json.notifications.some((n) => n.complaintId === complaintId),
+    'Department official did not receive notification for matching category complaint'
+  );
+
+  const offList = await api('/api/official/complaints', {}, officialToken);
+  assert.equal(offList.status, 200);
+  assert.ok(
+    offList.json.complaints.some((c) => c.complaintId === complaintId),
+    'Department official did not see assigned complaint'
+  );
+  console.log('✓ Separated official registration & department notifications passed');
+
+  // 7. Admin demo workflow OR Official Solve & Wipe flow
   if (checkDemoAdmin) {
     const adminLogin = await api('/api/auth/demo', {
       method: 'POST',
@@ -195,6 +240,26 @@ async function run() {
     assert.equal(trackedAfterUpdate.json.tracking.status, 'under_review');
     assert.ok(trackedAfterUpdate.json.tracking.history.length >= 2);
     console.log('✓ Admin demo workflow & status history update passed');
+  } else {
+    // Non-demo production verify: Official solves & immediately wipes report + photo + data
+    const wipeRes = await api(
+      `/api/official/complaints/${complaintId}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status: 'resolved',
+          note: 'Solved & verified via API verification suite',
+          wipeDataNow: true,
+        }),
+      },
+      officialToken
+    );
+    assert.equal(wipeRes.status, 200);
+    assert.equal(wipeRes.json.wiped, true);
+
+    const afterWipe = await api(`/api/complaints/${complaintId}`);
+    assert.equal(afterWipe.status, 404, 'Wiped complaint should no longer exist');
+    console.log('✓ Official solve & immediate data wipe passed');
   }
 
   console.log('ALL CLOUDFLARE API CHECKS PASSED.');

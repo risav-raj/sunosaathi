@@ -13,14 +13,27 @@ export type ComplaintStatus =
   | 'resolved'
   | 'rejected';
 
+export type DepartmentCode = 'roads' | 'electrical' | 'water' | 'sanitation' | 'all';
+
 export interface UserProfile {
   uid: string;
   name: string;
   email: string;
-  role: 'citizen' | 'admin';
+  role: 'citizen' | 'official' | 'admin';
+  department?: DepartmentCode | null;
   preferredLanguage: Language;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export interface DepartmentNotification {
+  id: string;
+  department: DepartmentCode;
+  complaintId: string | null;
+  title: string;
+  message: string;
+  isRead: boolean;
+  createdAt: Date;
 }
 
 export interface Complaint {
@@ -34,6 +47,8 @@ export interface Complaint {
   photoUrl?: string | null;
   preferredLanguage: Language;
   status: ComplaintStatus;
+  resolvedAt?: Date | null;
+  purgeAfter?: Date | null;
   createdAt: Date;
   updatedAt: Date;
   rejectionReason?: string | null;

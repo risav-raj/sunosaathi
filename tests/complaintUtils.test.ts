@@ -27,6 +27,38 @@ describe('Complaint ID, categories, sanitization, and image validation', () => {
     ]);
   });
 
+  it('computes accurate complaint stats across lifecycle statuses', async () => {
+    const { computeComplaintStats } = await import('../src/services/complaintService');
+    const now = new Date();
+    const stats = computeComplaintStats([
+      {
+        complaintId: 'SS-2026-000001',
+        userId: 'u1',
+        category: 'road_damage',
+        description: 'Test pothole',
+        locationText: 'Main Rd',
+        status: 'submitted',
+        preferredLanguage: 'en',
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        complaintId: 'SS-2026-000002',
+        userId: 'u1',
+        category: 'water_supply',
+        description: 'Leak',
+        locationText: 'Park St',
+        status: 'resolved',
+        preferredLanguage: 'en',
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]);
+    expect(stats.total).toBe(2);
+    expect(stats.pending).toBe(1);
+    expect(stats.resolved).toBe(1);
+  });
+
   it('truncates long addresses cleanly for sanitized public tracking', () => {
     const shortAddr = 'Harmu Road, Ranchi';
     expect(sanitizeLocationForPublic(shortAddr)).toBe(shortAddr);

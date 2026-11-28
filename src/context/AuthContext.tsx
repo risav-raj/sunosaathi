@@ -15,6 +15,7 @@ import {
   loginUser,
   loginGoogleCredential,
   registerUser,
+  registerOfficialAccount,
   loginDemoAccount,
   isDemoMode,
 } from '../services/authService';
@@ -60,6 +61,14 @@ interface AuthContextType {
     name: string,
     language?: Language
   ) => Promise<UserProfile>;
+  registerOfficial: (params: {
+    name: string;
+    email: string;
+    password: string;
+    department: 'roads' | 'electrical' | 'water' | 'sanitation';
+    portalPath: string;
+    hostname: string;
+  }) => Promise<UserProfile>;
   logout: () => Promise<void>;
   loginAsDemo: (role: 'citizen' | 'admin') => Promise<UserProfile>;
   demoAccounts: DemoAccount[];
@@ -118,6 +127,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return profile;
   };
 
+  const registerOfficial = async (params: {
+    name: string;
+    email: string;
+    password: string;
+    department: 'roads' | 'electrical' | 'water' | 'sanitation';
+    portalPath: string;
+    hostname: string;
+  }) => {
+    const profile = await registerOfficialAccount(params);
+    setUserProfile(profile);
+    writeCachedProfile(profile);
+    return profile;
+  };
+
   const logout = async () => {
     await logoutUser();
     setUserProfile(null);
@@ -142,6 +165,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         login,
         loginWithGoogle,
         register,
+        registerOfficial,
         logout,
         loginAsDemo,
         demoAccounts,
