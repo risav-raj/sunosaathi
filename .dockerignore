@@ -6,6 +6,7 @@ dist-ssr
 .env
 .env.*
 !.env.example
+.dev.vars
 *.log
 docs
 tests
