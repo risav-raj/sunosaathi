@@ -6,6 +6,7 @@ import {
   CheckCheck,
   CheckCircle2,
   Clock,
+  ExternalLink,
   Eye,
   FileText,
   MapPin,
@@ -23,6 +24,7 @@ import {
   updateOfficialComplaintStatus,
   getStatusHistory,
 } from '../services/complaintService';
+import { markOfficialComplaintExamined } from '../services/aiService';
 import type {
   Complaint,
   ComplaintStatus,
@@ -105,6 +107,31 @@ export function OfficialDepartmentPage() {
 
   const handleOpenInspect = async (complaint: Complaint) => {
     setInspectComplaint(complaint);
+    if (complaint.status === 'submitted') {
+      try {
+        const res = await markOfficialComplaintExamined(complaint.complaintId);
+        if (res.autoUpdated) {
+          const updatedAt = res.updatedAt ? new Date(res.updatedAt) : new Date();
+          setInspectComplaint((prev) =>
+            prev && prev.complaintId === complaint.complaintId
+              ? { ...prev, status: 'under_review', updatedAt }
+              : prev
+          );
+          setComplaints((prev) =>
+            prev.map((c) =>
+              c.complaintId === complaint.complaintId
+                ? { ...c, status: 'under_review', updatedAt }
+                : c
+            )
+          );
+          toast(`${complaint.complaintId} automatically moved to Under Review.`, {
+            variant: 'info',
+          });
+        }
+      } catch {
+        // Non-blocking
+      }
+    }
     try {
       const history = await getStatusHistory(complaint.complaintId);
       setInspectHistory(history);
@@ -452,6 +479,22 @@ export function OfficialDepartmentPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {(complaint.latitude != null || complaint.locationText) && (
+                    <a
+                      href={
+                        complaint.latitude != null && complaint.longitude != null
+                          ? `https://www.google.com/maps?q=${complaint.latitude},${complaint.longitude}`
+                          : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(complaint.locationText)}`
+                      }
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors"
+                    >
+                      <MapPin className="h-3.5 w-3.5" />
+                      <span>Map</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
                   <Button
                     variant="ghost"
                     size="sm"
@@ -508,6 +551,26 @@ export function OfficialDepartmentPage() {
               <p className="text-sm text-slate-800 dark:text-slate-200">
                 {inspectComplaint.locationText}
               </p>
+              {(inspectComplaint.latitude != null || inspectComplaint.locationText) && (
+                <a
+                  href={
+                    inspectComplaint.latitude != null && inspectComplaint.longitude != null
+                      ? `https://www.google.com/maps?q=${inspectComplaint.latitude},${inspectComplaint.longitude}`
+                      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(inspectComplaint.locationText)}`
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors"
+                >
+                  <MapPin className="h-3.5 w-3.5" />
+                  <span>
+                    {inspectComplaint.latitude != null && inspectComplaint.longitude != null
+                      ? `Open Exact GPS Pin on Map (${inspectComplaint.latitude.toFixed(4)}, ${inspectComplaint.longitude.toFixed(4)})`
+                      : 'Open Location on Google Maps'}
+                  </span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
             </div>
             {inspectComplaint.photoUrl && (
               <div>

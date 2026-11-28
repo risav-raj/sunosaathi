@@ -424,10 +424,18 @@ Understand the citizen's issue even when spoken casually or regionally, and repl
   "detectedLanguage": "en" | "hi" | "hinglish" | "bhojpuri" | "maithili",
   "category": "road_damage" | "streetlight" | "water_supply" | "garbage" | null,
   "locationHint": string | null,
+  "separatedComplaints": [
+    {
+      "category": "road_damage" | "streetlight" | "water_supply" | "garbage",
+      "description": string,
+      "locationHint": string | null
+    }
+  ],
   "reply": string
 }
 Rules:
 - Language guidance: requested="${requestedLang}". If requested="auto", predict the language naturally from the citizen's text. Otherwise reply in "${requestedLang}".
+- Separate distinct civic problems: if the citizen mentions multiple issues (for example, broken road AND streetlight off), put each issue as its own entry in "separatedComplaints" with a clear, concise description and category. If there is 1 issue, put 1 entry in "separatedComplaints". If no civic category can be determined yet, return an empty array [].
 - Step context: "${step}".
   - If step is "problem_description" or "category_clarification" and category is detected, confirm the detected category politely and ask 1 clear follow-up question in the reply language.
   - If step is "category_followup", acknowledge their details and ask for their street or landmark location.
@@ -478,6 +486,11 @@ Rules:
           detectedLanguage?: string;
           category?: string | null;
           locationHint?: string | null;
+          separatedComplaints?: Array<{
+            category?: string;
+            description?: string;
+            locationHint?: string | null;
+          }>;
           reply?: string;
         };
 
@@ -489,12 +502,32 @@ Rules:
               : 'en';
         const category =
           parsed.category && VALID_CATEGORIES.has(parsed.category) ? parsed.category : null;
+        const separatedComplaints = Array.isArray(parsed.separatedComplaints)
+          ? parsed.separatedComplaints
+              .filter(
+                (item) =>
+                  item &&
+                  typeof item.category === 'string' &&
+                  VALID_CATEGORIES.has(item.category) &&
+                  typeof item.description === 'string' &&
+                  item.description.trim().length > 0
+              )
+              .map((item) => ({
+                category: String(item.category),
+                description: String(item.description).trim(),
+                locationHint:
+                  typeof item.locationHint === 'string' && item.locationHint.trim()
+                    ? item.locationHint.trim()
+                    : null,
+              }))
+          : [];
 
         return json({
           assisted: true,
           detectedLanguage,
           category,
           locationHint: typeof parsed.locationHint === 'string' ? parsed.locationHint.trim() : null,
+          separatedComplaints,
           reply: typeof parsed.reply === 'string' ? parsed.reply.trim() : '',
         });
       } catch {
@@ -1305,6 +1338,51 @@ Rules:
         departmentLabel: DEPT_LABELS[user.department || 'all'] || 'Department',
         complaints: results.map(mapComplaint),
       });
+    }
+
+    // Official: Auto-mark a complaint as Under Review when an official opens/examines it
+    const officialViewMatch = path.match(/^\/official\/complaints\/([^/]+)\/view$/);
+    if (officialViewMatch && method === 'POST') {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) return json({ error: 'Authentication required.' }, 401);
+      if (user.role !== 'official' && user.role !== 'admin') {
+        return json({ error: 'Department official authorization required.' }, 403);
+      }
+
+      const complaintId = decodeURIComponent(officialViewMatch[1]).trim().toUpperCase();
+      const existing = await env.DB.prepare('SELECT * FROM complaints WHERE complaint_id = ?')
+        .bind(complaintId)
+        .first<ComplaintRow>();
+      if (!existing) {
+        return json({ error: 'Complaint not found.' }, 404);
+      }
+
+      if (existing.status !== 'submitted') {
+        return json({ ok: true, autoUpdated: false, status: existing.status });
+      }
+
+      const nowIso = new Date().toISOString();
+      await env.DB.prepare(
+        'UPDATE complaints SET status = ?, updated_at = ? WHERE complaint_id = ?'
+      )
+        .bind('under_review', nowIso, complaintId)
+        .run();
+
+      await env.DB.prepare(
+        `INSERT INTO status_history (id, complaint_id, status, note, updated_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          `hist_${randomToken(8)}`,
+          complaintId,
+          'under_review',
+          'Complaint opened and examined by department official.',
+          user.id,
+          nowIso
+        )
+        .run();
+
+      return json({ ok: true, autoUpdated: true, status: 'under_review', updatedAt: nowIso });
     }
 
     if (path === '/official/notifications' && method === 'GET') {

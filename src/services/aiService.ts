@@ -7,6 +7,11 @@ export interface AiAssistResponse {
   detectedLanguage?: Language;
   category?: ComplaintCategory | null;
   locationHint?: string | null;
+  separatedComplaints?: Array<{
+    category: ComplaintCategory;
+    description: string;
+    locationHint?: string | null;
+  }>;
   reply?: string;
 }
 
@@ -54,6 +59,15 @@ export async function queryAiAssistant(params: {
     method: 'POST',
     body: JSON.stringify(params),
   });
+}
+
+export async function markOfficialComplaintExamined(
+  complaintId: string
+): Promise<{ ok: boolean; autoUpdated: boolean; status: string; updatedAt?: string }> {
+  return apiRequest<{ ok: boolean; autoUpdated: boolean; status: string; updatedAt?: string }>(
+    `/official/complaints/${encodeURIComponent(complaintId)}/view`,
+    { method: 'POST' }
+  );
 }
 
 export async function fetchAdminPortalSettings(): Promise<AdminPortalSettingsResponse> {

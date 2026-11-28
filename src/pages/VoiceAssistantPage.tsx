@@ -36,6 +36,7 @@ import {
   getComplaintsByUser,
   saveComplaintDraft,
 } from '../services/complaintService';
+import { detectCategoryFromText } from '../voice/voiceConversationController';
 import { queryAiAssistant } from '../services/aiService';
 import { prepareComplaintPhoto, validateImageFile } from '../services/storageService';
 import { Button } from '../components/ui/Button';
@@ -82,6 +83,7 @@ export function VoiceAssistantPage() {
   );
   const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(true);
   const [autoMicEnabled, setAutoMicEnabled] = useState(true);
+  const [expressAiMode, setExpressAiMode] = useState(true);
   const [sessionActivated, setSessionActivated] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   // Chat history is hidden by default and separated from the Live Voice Session
@@ -106,6 +108,53 @@ export function VoiceAssistantPage() {
   const [summaryTimestamp] = useState(() => new Date().toLocaleString());
   const [previousComplaints, setPreviousComplaints] = useState<Complaint[]>([]);
   const [loadingPrevious, setLoadingPrevious] = useState(false);
+  const [bgGpsStatus, setBgGpsStatus] = useState<'detecting' | 'ready' | 'unavailable'>('detecting');
+  const bgGpsRef = useRef<{
+    latitude: number;
+    longitude: number;
+    locationText: string;
+  } | null>(null);
+
+  const captureBackgroundGps = useCallback(async (timeoutMs = 6000) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setBgGpsStatus('unavailable');
+      return null;
+    }
+    try {
+      const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true,
+          timeout: timeoutMs,
+          maximumAge: 120000,
+        });
+      });
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      let locationText = `GPS: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+      try {
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&accept-language=${currentLanguageRef.current === 'hi' ? 'hi' : 'en'}`
+        );
+        if (res.ok) {
+          const json = (await res.json()) as { display_name?: string };
+          if (json.display_name) locationText = json.display_name;
+        }
+      } catch {
+        // Keep coordinate string
+      }
+      const gpsData = { latitude: lat, longitude: lng, locationText };
+      bgGpsRef.current = gpsData;
+      setBgGpsStatus('ready');
+      return gpsData;
+    } catch {
+      setBgGpsStatus('unavailable');
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    void captureBackgroundGps(6000);
+  }, [captureBackgroundGps]);
 
   const loadPreviousComplaints = useCallback(async () => {
     if (!user) {
@@ -340,6 +389,12 @@ export function VoiceAssistantPage() {
         detectedLanguage: detectedLocalLang,
       };
 
+      let separatedFromAi: Array<{
+        category: ComplaintCategory;
+        description: string;
+        locationHint?: string | null;
+      }> = [];
+
       if (step !== 'photo' && step !== 'summary' && step !== 'completed') {
         setAiThinking(true);
         try {
@@ -357,6 +412,9 @@ export function VoiceAssistantPage() {
             if (autoDetect && aiRes.detectedLanguage) {
               applyDetectedLanguage(aiRes.detectedLanguage, 'Auto-detected by assistant');
             }
+            if (Array.isArray(aiRes.separatedComplaints) && aiRes.separatedComplaints.length > 0) {
+              separatedFromAi = aiRes.separatedComplaints;
+            }
             aiOverride = {
               detectedLanguage: finalLang,
               category: aiRes.category,
@@ -368,6 +426,90 @@ export function VoiceAssistantPage() {
           // Graceful fallback with local detected language
         } finally {
           setAiThinking(false);
+        }
+      }
+
+      // Express AI Mode: user simply speaks the problem; AI separates & submits with background GPS automatically
+      if (
+        expressAiMode &&
+        user &&
+        (step === 'problem_description' || step === 'category_clarification')
+      ) {
+        let requestsToFile = separatedFromAi;
+
+        if (requestsToFile.length === 0) {
+          const clauses = cleaned
+            .split(/\b(?:and|aur|also|plus)\b|,|;/i)
+            .map((c) => c.trim())
+            .filter(Boolean);
+          const localItems: Array<{
+            category: ComplaintCategory;
+            description: string;
+            locationHint?: string | null;
+          }> = [];
+          for (const clause of clauses) {
+            const cat = detectCategoryFromText(clause);
+            if (cat && !localItems.some((i) => i.category === cat)) {
+              localItems.push({
+                category: cat,
+                description: clause,
+                locationHint: aiOverride.locationHint || null,
+              });
+            }
+          }
+          if (localItems.length === 0) {
+            const fallbackCat = aiOverride.category || detectCategoryFromText(cleaned);
+            if (fallbackCat) {
+              localItems.push({
+                category: fallbackCat,
+                description: cleaned,
+                locationHint: aiOverride.locationHint || null,
+              });
+            }
+          }
+          requestsToFile = localItems;
+        }
+
+        if (requestsToFile.length > 0) {
+          setIsSubmitting(true);
+          try {
+            const gps = bgGpsRef.current || (await captureBackgroundGps(2500));
+            const createdIds: string[] = [];
+            for (const item of requestsToFile) {
+              const loc =
+                item.locationHint ||
+                aiOverride.locationHint ||
+                gps?.locationText ||
+                'Location auto-captured';
+              const savedId = await createComplaint({
+                userId: user.uid,
+                category: item.category,
+                description: item.description,
+                locationText: loc,
+                latitude: gps?.latitude ?? null,
+                longitude: gps?.longitude ?? null,
+                photoUrl: null,
+                preferredLanguage: aiOverride.detectedLanguage || detectedLocalLang,
+              });
+              createdIds.push(savedId);
+            }
+            const joinedIds = createdIds.join(', ');
+            setGeneratedId(createdIds[0]);
+            setShowSuccessModal(true);
+            completeIdRef.current(joinedIds);
+            toast(
+              createdIds.length > 1
+                ? `AI separated & filed ${createdIds.length} complaints: ${joinedIds}`
+                : `${t('complaintSubmitted')}: ${joinedIds}`,
+              { variant: 'success' }
+            );
+            void loadPreviousComplaints();
+          } catch (err) {
+            toast(err instanceof Error ? err.message : t('submissionFailed'), { variant: 'error' });
+          } finally {
+            setIsSubmitting(false);
+          }
+          return;
         }
       }
 
@@ -384,6 +526,11 @@ export function VoiceAssistantPage() {
       sendInput,
       setControllerLang,
       step,
+      expressAiMode,
+      user,
+      captureBackgroundGps,
+      t,
+      loadPreviousComplaints,
     ]
   );
 
@@ -729,21 +876,54 @@ export function VoiceAssistantPage() {
                     : t('startListening')}
             </p>
 
-            <button
-              type="button"
-              onClick={() => {
-                hasUserGestureRef.current = true;
-                setAutoMicEnabled((v) => !v);
-              }}
-              className={clsx(
-                'text-xs font-medium px-3 py-1 rounded-full border transition-colors',
-                autoMicEnabled
-                  ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
-                  : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
-              )}
-            >
-              {autoMicEnabled ? 'Auto-Mic: Active (Turns on after replies)' : 'Auto-Mic: Manual'}
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  hasUserGestureRef.current = true;
+                  setAutoMicEnabled((v) => !v);
+                }}
+                className={clsx(
+                  'text-xs font-medium px-3 py-1 rounded-full border transition-colors',
+                  autoMicEnabled
+                    ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                )}
+              >
+                {autoMicEnabled ? 'Auto-Mic: Active' : 'Auto-Mic: Manual'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setExpressAiMode((v) => !v)}
+                className={clsx(
+                  'text-xs font-medium px-3 py-1 rounded-full border transition-colors',
+                  expressAiMode
+                    ? 'bg-primary-50 dark:bg-primary-950/50 border-primary-200 dark:border-primary-800 text-primary-700 dark:text-primary-300'
+                    : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                )}
+              >
+                {expressAiMode
+                  ? 'AI Express: ON (Auto-GPS & Submit)'
+                  : 'AI Express: Guided Steps'}
+              </button>
+
+              <span
+                className={clsx(
+                  'text-xs font-medium px-3 py-1 rounded-full border inline-flex items-center gap-1',
+                  bgGpsStatus === 'ready'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                )}
+              >
+                <MapPin className="h-3 w-3" />
+                {bgGpsStatus === 'ready'
+                  ? 'GPS: Ready'
+                  : bgGpsStatus === 'detecting'
+                    ? 'GPS: Updating...'
+                    : 'GPS: Spoken/Manual'}
+              </span>
+            </div>
 
             {(isListening || isSpeaking) && (
               <div className="flex items-center gap-1.5 h-8">
