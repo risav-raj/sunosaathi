@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
-import { createBrowserRouter, Navigate } from 'react-router-dom';
+import { createBrowserRouter, Navigate, useParams } from 'react-router-dom';
 import { Layout, AuthLayout, DashboardLayout } from '../components/layout/Layout';
 import { ProtectedRoute } from '../components/auth/ProtectedRoute';
 import { LandingPage } from '../pages/LandingPage';
@@ -7,6 +7,9 @@ import { LoginPage } from '../pages/LoginPage';
 import { AdminPortalGateway } from '../pages/AdminPortalGateway';
 import { LoadingSplash } from '../components/ui/LoadingSplash';
 import { resolveAdminEntry } from '../services/aiService';
+import type { UserProfile } from '../types';
+
+type AllowedRole = UserProfile['role'];
 
 const RegisterPage = lazy(() =>
   import('../pages/RegisterPage').then((m) => ({ default: m.RegisterPage }))
@@ -37,12 +40,17 @@ function RouteFallback() {
   return <LoadingSplash fullScreen={false} />;
 }
 
-function withProtectedSuspense(element: ReactNode) {
+function withProtectedSuspense(element: ReactNode, allowedRoles?: AllowedRole[]) {
   return (
-    <ProtectedRoute>
+    <ProtectedRoute allowedRoles={allowedRoles}>
       <Suspense fallback={<RouteFallback />}>{element}</Suspense>
     </ProtectedRoute>
   );
+}
+
+function LegacyTrackRedirect() {
+  const { complaintId } = useParams();
+  return <Navigate to={complaintId ? `/track/${complaintId}` : '/track'} replace />;
 }
 
 /**
@@ -82,14 +90,11 @@ export const router = createBrowserRouter([
     children: [
       { index: true, element: <RootEntrySwitch /> },
       { path: 'voice', element: withProtectedSuspense(<VoiceAssistantPage />) },
+      { path: 'report', element: withProtectedSuspense(<ComplaintFormPage />) },
       { path: 'track', element: withProtectedSuspense(<ComplaintTrackingPage />) },
       { path: 'track/:complaintId', element: withProtectedSuspense(<ComplaintTrackingPage />) },
-      { path: 'report', element: withProtectedSuspense(<ComplaintFormPage />) },
-      { path: 'complaint/track', element: withProtectedSuspense(<ComplaintTrackingPage />) },
-      {
-        path: 'complaint/track/:complaintId',
-        element: withProtectedSuspense(<ComplaintTrackingPage />),
-      },
+      { path: 'complaint/track', element: <Navigate to="/track" replace /> },
+      { path: 'complaint/track/:complaintId', element: <LegacyTrackRedirect /> },
       { path: 'complaint/new', element: <Navigate to="/voice" replace /> },
     ],
   },
@@ -99,7 +104,11 @@ export const router = createBrowserRouter([
       { path: '/login', element: <LoginPage /> },
       {
         path: '/register',
-        element: <Suspense fallback={<RouteFallback />}><RegisterPage /></Suspense>,
+        element: (
+          <Suspense fallback={<RouteFallback />}>
+            <RegisterPage />
+          </Suspense>
+        ),
       },
     ],
   },
@@ -112,28 +121,33 @@ export const router = createBrowserRouter([
     ),
     children: [
       { index: true, element: withProtectedSuspense(<CitizenDashboard />) },
-      { path: 'complaint/new', element: withProtectedSuspense(<ComplaintFormPage />) },
-      { path: 'voice', element: withProtectedSuspense(<VoiceAssistantPage />) },
+      { path: 'voice', element: <Navigate to="/voice" replace /> },
+      { path: 'complaint/new', element: <Navigate to="/report" replace /> },
       { path: 'profile', element: withProtectedSuspense(<ProfilePage />) },
     ],
   },
   {
     path: '/admin',
     element: (
-      <ProtectedRoute>
+      <ProtectedRoute allowedRoles={['admin']}>
         <DashboardLayout />
       </ProtectedRoute>
     ),
-    children: [{ index: true, element: withProtectedSuspense(<AdminDashboard />) }],
+    children: [{ index: true, element: withProtectedSuspense(<AdminDashboard />, ['admin']) }],
   },
   {
     path: '/official',
     element: (
-      <ProtectedRoute>
+      <ProtectedRoute allowedRoles={['official', 'admin']}>
         <DashboardLayout />
       </ProtectedRoute>
     ),
-    children: [{ index: true, element: withProtectedSuspense(<OfficialDepartmentPage />) }],
+    children: [
+      {
+        index: true,
+        element: withProtectedSuspense(<OfficialDepartmentPage />, ['official', 'admin']),
+      },
+    ],
   },
   {
     path: '*',

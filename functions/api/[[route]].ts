@@ -515,6 +515,8 @@ Rules:
         demoCitizenSetting === 'true' || (localDemoDefault && demoCitizenSetting !== 'false');
       const demoAdminEnabled =
         demoAdminSetting === 'true' || (localDemoDefault && demoAdminSetting !== 'false');
+      const siteEnabled = settingsMap.get('site_enabled') !== 'false';
+      const siteOfflineMessage = (settingsMap.get('site_offline_message') || '').trim();
 
       return json({
         googleClientId,
@@ -523,6 +525,8 @@ Rules:
         elevenLabsVoiceId,
         demoCitizenEnabled,
         demoAdminEnabled,
+        siteEnabled,
+        siteOfflineMessage,
       });
     }
 
@@ -1879,6 +1883,26 @@ Rules:
           'update_elevenlabs_key',
           body.elevenLabsApiKey.trim() ? 'updated' : 'cleared'
         );
+      }
+
+      if (typeof body?.siteEnabled === 'boolean') {
+        if (!superAdmin) {
+          return json({ error: 'Only a Super Admin can take down or restart the website.' }, 403);
+        }
+        await upsertSetting('site_enabled', body.siteEnabled ? 'true' : 'false');
+        await writeSecurityAuditLog(
+          env,
+          user,
+          body.siteEnabled ? 'restart_website' : 'take_down_website',
+          String(body.siteEnabled)
+        );
+      }
+
+      if (typeof body?.siteOfflineMessage === 'string') {
+        if (!superAdmin) {
+          return json({ error: 'Only a Super Admin can update the website offline notice.' }, 403);
+        }
+        await upsertSetting('site_offline_message', body.siteOfflineMessage.trim());
       }
 
       const { results: rawSettings } = await env.DB.prepare(

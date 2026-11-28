@@ -57,6 +57,8 @@ export interface AuthConfigResponse {
   elevenLabsVoiceId?: string;
   demoCitizenEnabled?: boolean;
   demoAdminEnabled?: boolean;
+  siteEnabled?: boolean;
+  siteOfflineMessage?: string;
 }
 
 export async function fetchAuthConfig(): Promise<AuthConfigResponse> {

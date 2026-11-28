@@ -68,6 +68,8 @@ export async function updateAdminPortalSettings(updates: {
   demoCitizenEnabled?: boolean;
   demoAdminEnabled?: boolean;
   elevenLabsApiKey?: string;
+  siteEnabled?: boolean;
+  siteOfflineMessage?: string;
 }): Promise<{ ok: boolean; settings: AdminPortalSettingsResponse['settings'] }> {
   return apiRequest<{ ok: boolean; settings: AdminPortalSettingsResponse['settings'] }>(
     '/admin/settings',

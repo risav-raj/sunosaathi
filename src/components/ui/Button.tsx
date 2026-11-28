@@ -26,13 +26,13 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     },
     ref
   ) => {
-    const baseStyles = 'inline-flex items-center justify-center font-semibold rounded-xl transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 dark:focus:ring-offset-slate-900 disabled:opacity-50 disabled:cursor-not-allowed';
+    const baseStyles = 'inline-flex items-center justify-center font-semibold rounded-xl transition-all duration-200 active:scale-[0.98] focus:outline-none focus:ring-2 focus:ring-offset-2 dark:focus:ring-offset-slate-900 disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100';
 
     const variantStyles = {
-      primary: 'text-white bg-primary-600 hover:bg-primary-700 focus:ring-primary-500',
-      secondary: 'text-primary-700 bg-primary-100 hover:bg-primary-200 dark:text-primary-300 dark:bg-primary-950/60 dark:hover:bg-primary-900/60 focus:ring-primary-500',
+      primary: 'text-white bg-primary-600 hover:bg-primary-700 shadow-xs hover:shadow-md focus:ring-primary-500',
+      secondary: 'text-primary-700 bg-primary-100 hover:bg-primary-200 dark:text-primary-300 dark:bg-primary-950/60 dark:hover:bg-primary-900/60 shadow-2xs focus:ring-primary-500',
       ghost: 'text-gray-700 dark:text-slate-200 bg-transparent hover:bg-gray-100 dark:hover:bg-slate-800 focus:ring-gray-500',
-      danger: 'text-white bg-red-600 hover:bg-red-700 focus:ring-red-500',
+      danger: 'text-white bg-red-600 hover:bg-red-700 shadow-xs hover:shadow-md focus:ring-red-500',
     };
 
     const sizeStyles = {

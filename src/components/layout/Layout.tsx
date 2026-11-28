@@ -4,6 +4,7 @@ import { clsx } from 'clsx';
 import { Header } from './Header';
 import { Footer } from './Footer';
 import { ToastProvider } from '../ui/Toast';
+import { SiteStatusGate } from '../auth/SiteStatusGate';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 
@@ -14,9 +15,11 @@ export function Layout() {
       <div className="flex min-h-screen flex-col bg-gray-50 dark:bg-slate-950 transition-colors">
         <Header />
         <main className="flex-1">
-          <div key={location.pathname} className="animate-page-enter">
-            <Outlet />
-          </div>
+          <SiteStatusGate>
+            <div key={location.pathname} className="animate-page-enter">
+              <Outlet />
+            </div>
+          </SiteStatusGate>
         </main>
         <Footer />
       </div>
@@ -31,9 +34,11 @@ export function AuthLayout() {
       <div className="flex min-h-screen flex-col bg-gradient-to-b from-primary-50/60 via-gray-50 to-white dark:from-slate-950 dark:via-slate-950 dark:to-slate-900 transition-colors">
         <Header />
         <main className="flex-1 flex items-center justify-center py-8 sm:py-12 px-4">
-          <div key={location.pathname} className="w-full max-w-5xl flex justify-center animate-page-enter">
-            <Outlet />
-          </div>
+          <SiteStatusGate>
+            <div key={location.pathname} className="w-full max-w-5xl flex justify-center animate-page-enter">
+              <Outlet />
+            </div>
+          </SiteStatusGate>
         </main>
         <Footer />
       </div>
@@ -92,9 +97,11 @@ export function DashboardLayout() {
             <DashboardSidebar />
           </aside>
           <main className="flex-1 p-4 sm:p-6 lg:p-8 min-w-0">
-            <div key={location.pathname} className="animate-page-enter">
-              <Outlet />
-            </div>
+            <SiteStatusGate>
+              <div key={location.pathname} className="animate-page-enter">
+                <Outlet />
+              </div>
+            </SiteStatusGate>
           </main>
         </div>
         <Footer />

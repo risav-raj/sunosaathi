@@ -22,6 +22,9 @@ import {
   ShieldCheck,
   Lock,
   KeyRound,
+  Power,
+  PowerOff,
+  RotateCcw,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useLanguage } from '../context/LanguageContext';
@@ -146,7 +149,12 @@ export function AdminDashboard() {
   const [cfgElevenApiKey, setCfgElevenApiKey] = useState('');
   const [demoCitizenEnabled, setDemoCitizenEnabled] = useState(false);
   const [demoAdminEnabled, setDemoAdminEnabled] = useState(false);
+  const [siteEnabled, setSiteEnabled] = useState(true);
+  const [siteOfflineMessage, setSiteOfflineMessage] = useState(
+    'Suno Saathi is temporarily offline for scheduled maintenance. Please check back shortly.'
+  );
   const [togglingDemo, setTogglingDemo] = useState(false);
+  const [togglingSite, setTogglingSite] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
 
   const isAdmin = !!user && userProfile?.role === 'admin';
@@ -172,12 +180,16 @@ export function AdminDashboard() {
         const vidRow = meta.settings.find((s) => s.setting_key === 'elevenlabs_voice_id');
         const dcRow = meta.settings.find((s) => s.setting_key === 'demo_citizen_enabled');
         const daRow = meta.settings.find((s) => s.setting_key === 'demo_admin_enabled');
+        const siteRow = meta.settings.find((s) => s.setting_key === 'site_enabled');
+        const siteMsgRow = meta.settings.find((s) => s.setting_key === 'site_offline_message');
         if (pathRow) setCfgLoginPath(pathRow.setting_value);
         if (domRow) setCfgDomain(domRow.setting_value);
         if (gidRow) setCfgGoogleClientId(gidRow.setting_value);
         if (vidRow) setCfgElevenVoiceId(vidRow.setting_value);
         setDemoCitizenEnabled(dcRow?.setting_value === 'true');
         setDemoAdminEnabled(daRow?.setting_value === 'true');
+        setSiteEnabled(siteRow?.setting_value !== 'false');
+        if (siteMsgRow?.setting_value) setSiteOfflineMessage(siteMsgRow.setting_value);
       }
     } catch (error) {
       console.error('Failed to load admin data:', error);
@@ -897,6 +909,131 @@ export function AdminDashboard() {
                   />
                 </button>
               </div>
+            </div>
+
+            {/* Super Admin Public Website Shutdown / Restart Control */}
+            <div className="mt-5 pt-5 border-t border-slate-200 dark:border-slate-800 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                      Public Website Availability (Take Down / Restart)
+                    </h3>
+                    <span
+                      className={clsx(
+                        'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider',
+                        siteEnabled
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+                          : 'bg-red-100 text-red-800 dark:bg-red-950/70 dark:text-red-300'
+                      )}
+                    >
+                      {siteEnabled ? 'Online (Live)' : 'Offline (Taken Down)'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Take down the public home page &amp; citizen routes for maintenance, or restart
+                    the website anytime. Admin &amp; Official portals always remain accessible.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {siteEnabled ? (
+                    <Button
+                      type="button"
+                      variant="danger"
+                      size="sm"
+                      disabled={!isSuperAdmin || togglingSite}
+                      loading={togglingSite}
+                      icon={<PowerOff className="h-4 w-4" />}
+                      onClick={async () => {
+                        setTogglingSite(true);
+                        try {
+                          await updateAdminPortalSettings({
+                            siteEnabled: false,
+                            siteOfflineMessage,
+                          });
+                          setSiteEnabled(false);
+                          toast('Public website taken down (maintenance mode active).', {
+                            variant: 'warning',
+                          });
+                          await loadData();
+                        } catch (err) {
+                          toast(err instanceof Error ? err.message : 'Action failed', {
+                            variant: 'error',
+                          });
+                        } finally {
+                          setTogglingSite(false);
+                        }
+                      }}
+                    >
+                      Take Down Website
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      disabled={!isSuperAdmin || togglingSite}
+                      loading={togglingSite}
+                      icon={<Power className="h-4 w-4" />}
+                      onClick={async () => {
+                        setTogglingSite(true);
+                        try {
+                          await updateAdminPortalSettings({
+                            siteEnabled: true,
+                          });
+                          setSiteEnabled(true);
+                          toast('Website restarted and live for all citizens!', {
+                            variant: 'success',
+                          });
+                          await loadData();
+                        } catch (err) {
+                          toast(err instanceof Error ? err.message : 'Action failed', {
+                            variant: 'error',
+                          });
+                        } finally {
+                          setTogglingSite(false);
+                        }
+                      }}
+                    >
+                      Restart Website (Go Live)
+                    </Button>
+                  )}
+
+                  {!siteEnabled && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={!isSuperAdmin || togglingSite}
+                      icon={<RotateCcw className="h-4 w-4" />}
+                      onClick={async () => {
+                        setTogglingSite(true);
+                        try {
+                          await updateAdminPortalSettings({ siteOfflineMessage });
+                          toast('Maintenance notice updated.', { variant: 'success' });
+                        } catch (err) {
+                          toast(err instanceof Error ? err.message : 'Update failed', {
+                            variant: 'error',
+                          });
+                        } finally {
+                          setTogglingSite(false);
+                        }
+                      }}
+                    >
+                      Update Notice
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              <Input
+                label="Public Maintenance / Offline Notice"
+                value={siteOfflineMessage}
+                disabled={!isSuperAdmin}
+                onChange={(e) => setSiteOfflineMessage(e.target.value)}
+                placeholder="Suno Saathi is temporarily offline for scheduled maintenance."
+              />
             </div>
           </Card>
 
