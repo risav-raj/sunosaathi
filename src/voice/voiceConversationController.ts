@@ -296,6 +296,12 @@ export class VoiceConversationController {
     this.emit(`${prompt} ${followUp}`);
   }
 
+  recordCustomTurn(userText: string, assistantText: string): void {
+    if (userText.trim()) this.pushUser(userText.trim());
+    if (assistantText.trim()) this.pushAssistant(assistantText.trim());
+    this.emit(assistantText.trim() || undefined);
+  }
+
   processInput(
     rawInput: string,
     aiOverride?: {

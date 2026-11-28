@@ -295,6 +295,21 @@ export function CitizenDashboard() {
                   </div>
                 </Button>
               </Link>
+              <Link to="/report" className="block">
+                <Button
+                  variant="secondary"
+                  fullWidth
+                  className="justify-start text-left"
+                  icon={<Plus className="h-5 w-5 shrink-0" />}
+                >
+                  <div>
+                    <div className="font-medium text-sm">Written Form</div>
+                    <div className="text-xs text-gray-600 dark:text-slate-300 font-normal">
+                      Submit a complaint with the step-by-step form
+                    </div>
+                  </div>
+                </Button>
+              </Link>
               <Link to="/track" className="block">
                 <Button
                   variant="secondary"

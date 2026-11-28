@@ -583,6 +583,21 @@ export function AdminDashboard() {
                                 <MapPin className="h-3 w-3 shrink-0" />
                                 <span className="truncate">{complaint.locationText}</span>
                               </p>
+                              <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px]">
+                                <span className="text-slate-600 dark:text-slate-300 font-medium">
+                                  Sent by: {complaint.submittedByName || complaint.userId}
+                                </span>
+                                {complaint.latitude != null && complaint.longitude != null && (
+                                  <a
+                                    href={`https://www.google.com/maps?q=${complaint.latitude},${complaint.longitude}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="font-mono text-emerald-700 dark:text-emerald-400 underline"
+                                  >
+                                    Map ({complaint.latitude.toFixed(4)}, {complaint.longitude.toFixed(4)})
+                                  </a>
+                                )}
+                              </div>
                             </td>
 
                             <td className="px-4 py-3.5 align-top">

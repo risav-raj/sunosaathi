@@ -126,6 +126,13 @@ export function useVoiceConversation(options: {
     [getController]
   );
 
+  const recordCustomTurn = useCallback(
+    (userText: string, assistantText: string) => {
+      getController().recordCustomTurn(userText, assistantText);
+    },
+    [getController]
+  );
+
   return {
     step,
     messages,
@@ -141,5 +148,6 @@ export function useVoiceConversation(options: {
     confirmSummary,
     cancelConversation,
     completeWithComplaintId,
+    recordCustomTurn,
   };
 }

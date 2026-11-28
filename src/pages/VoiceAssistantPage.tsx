@@ -80,7 +80,7 @@ export function VoiceAssistantPage() {
   );
   const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(true);
   const [autoMicEnabled, setAutoMicEnabled] = useState(true);
-  const expressAiMode = true;
+  const [expressAiMode, setExpressAiMode] = useState(true);
   const [showSettings, setShowSettings] = useState(false);
   // Chat history is hidden by default and separated from the Live Voice Session
   const [showChatHistory, setShowChatHistory] = useState(false);
@@ -304,6 +304,7 @@ export function VoiceAssistantPage() {
     confirmSummary,
     cancelConversation,
     completeWithComplaintId,
+    recordCustomTurn,
   } = useVoiceConversation({
     language: currentLanguage,
     onAssistantMessage: (text) => {
@@ -559,7 +560,7 @@ export function VoiceAssistantPage() {
                 : 'I understood your issue and captured your device GPS location. Would you like to upload a photo for more accuracy?';
 
           setExpressPromptText(photoQuestion);
-          void handleAssistantSpeak(photoQuestion);
+          recordCustomTurn(cleaned, photoQuestion);
           return;
         }
       }
@@ -583,6 +584,7 @@ export function VoiceAssistantPage() {
       expressAiMode,
       user,
       captureBackgroundGps,
+      recordCustomTurn,
     ]
   );
 
@@ -1408,8 +1410,8 @@ export function VoiceAssistantPage() {
             </div>
           </div>
 
-          {/* Voice Audio Toggle, Auto-Mic & Chat Visibility */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          {/* Voice Audio Toggle, Auto-Mic, AI Express & Chat Visibility */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <Button
               type="button"
               size="sm"
@@ -1425,6 +1427,14 @@ export function VoiceAssistantPage() {
               onClick={() => setAutoMicEnabled((v) => !v)}
             >
               {autoMicEnabled ? 'Auto-Mic: On' : 'Auto-Mic: Off'}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={expressAiMode ? 'primary' : 'secondary'}
+              onClick={() => setExpressAiMode((v) => !v)}
+            >
+              {expressAiMode ? 'AI Express: On' : 'Guided Steps'}
             </Button>
             <Button
               type="button"
